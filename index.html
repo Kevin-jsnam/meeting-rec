@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="회의 녹음">
+<meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex">
+<title>회의 녹음</title>
+<style>
+@font-face{font-family:"KoPub Dotum";src:url(kopub-dotum-light.woff2) format("woff2");font-weight:300;font-display:swap}
+@font-face{font-family:"KoPub Dotum";src:url(kopub-dotum-medium.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"KoPub Dotum";src:url(kopub-dotum-bold.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{--fg:#1d1d1f;--muted:#6e6b66;--line:#ece9e3;--soft:#f6f5f2;--accent:#C48A00;--accent-ink:#9A6A00;--rec:#D33A2C;--rec-ink:#B32A1E;--ok:#2F7A3E;--bg:#fff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:"KoPub Dotum",-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-weight:300;-webkit-font-smoothing:antialiased}
+button,input{font-family:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+.app{min-height:100%;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid var(--line)}
+.back{display:flex;align-items:center;gap:6px;min-height:44px;font-size:16px;font-weight:500;color:var(--accent-ink);text-decoration:none}
+.brand{font-size:17px;font-weight:700}
+.status{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:500;color:var(--muted);min-width:96px;justify-content:flex-end}
+.status.rec{color:var(--rec-ink)}.status.ok{color:var(--ok)}
+.dot{width:10px;height:10px;border-radius:50%;background:currentColor}
+.status.rec .dot{animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:32px 20px}
+.meta{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;width:min(560px,100%)}
+.when{font-size:15px;color:var(--muted)}
+.title{width:100%;border:0;border-bottom:1.5px solid transparent;background:none;text-align:center;font-size:30px;font-weight:700;padding:4px 0;outline:none}
+.title:focus{border-bottom-color:var(--accent)}
+.title::placeholder{color:#b5b1a9}
+.clock{font-size:clamp(64px,14vw,96px);font-weight:300;letter-spacing:2px;font-variant-numeric:tabular-nums;line-height:1}
+canvas.wave{width:min(420px,90vw);height:90px}
+.ctrls{display:flex;align-items:flex-start;justify-content:center;gap:40px}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
+.round{width:72px;height:72px;border-radius:50%;border:1.5px solid #d8d4cc;background:#fff;display:flex;align-items:center;justify-content:center;color:var(--fg)}
+.big{width:104px;height:104px;border-radius:50%;border:4px solid #f0c9c4;background:var(--rec);display:flex;align-items:center;justify-content:center}
+.big .sq{width:34px;height:34px;border-radius:6px;background:#fff}
+.big .ci{width:40px;height:40px;border-radius:50%;background:#fff}
+.ctl.main{color:var(--fg);font-weight:500;font-size:15px}
+.foot{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;padding:14px 20px 22px;font-size:14px;color:var(--muted);text-align:center}
+.done{width:min(640px,100%);display:flex;flex-direction:column;gap:18px}
+.file{display:flex;align-items:center;gap:14px;padding:16px 18px;border:1px solid #e6e3dc;border-radius:14px}
+.file audio{width:100%;margin-top:8px}
+.fname{font-size:16px;font-weight:500;word-break:break-all}
+.fsub{font-size:14px;color:var(--muted)}
+.primary{height:60px;border:0;border-radius:14px;background:var(--accent);color:#fff;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px}
+.row{display:flex;gap:12px}
+.sec{flex:1;height:50px;border:1px solid #d8d4cc;border-radius:12px;background:#fff;font-size:16px;font-weight:500}
+.guide{padding:20px 22px;border-radius:16px;background:var(--soft);display:flex;flex-direction:column;gap:12px;font-size:15px;line-height:1.55}
+.guide b{font-weight:700}
+.guide h3{margin:0;font-size:14px;font-weight:700;color:var(--muted)}
+.note{font-size:14px;color:var(--muted);line-height:1.6}
+.saved{padding:14px 16px;border-radius:12px;background:#e6f2e8;color:#2F6B38;font-size:15px;font-weight:500}
+.warn{padding:14px 16px;border-radius:12px;background:#fdecea;color:#8f2318;font-size:15px;line-height:1.55;width:min(560px,100%)}
+.recover{width:min(560px,100%);padding:16px 18px;border-radius:14px;background:#fff4d6;color:#5a4300;display:flex;flex-direction:column;gap:12px;font-size:15px;line-height:1.5}
+.recover .row button{height:44px}
+[hidden]{display:none!important}
+@media (max-width:520px){.ctrls{gap:22px}.title{font-size:24px}.row{flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <a class="back" id="back" href="https://claude.ai/artifact/4gKsfHnS8EsnqxC6uzTRYg">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>회의록으로
+    </a>
+    <span class="brand">회의 녹음</span>
+    <span class="status" id="status"><span class="dot"></span><span id="statusT">준비</span></span>
+  </header>
+
+  <main id="recView">
+    <div class="recover" id="recover" hidden>
+      <span id="recoverT">저장하지 않은 녹음이 남아 있습니다.</span>
+      <div class="row"><button type="button" class="sec" id="recoverYes">그 녹음 저장하기</button><button type="button" class="sec" id="recoverNo">버리기</button></div>
+    </div>
+    <div class="warn" id="err" hidden></div>
+    <div class="meta">
+      <span class="when" id="when"></span>
+      <input class="title" id="title" type="text" placeholder="회의 제목" aria-label="회의 제목" maxlength="60">
+    </div>
+    <div class="clock" id="clock" aria-live="off">00:00</div>
+    <canvas class="wave" id="wave" width="840" height="180" aria-hidden="true"></canvas>
+    <div class="ctrls">
+      <div class="ctl" id="pauseBox" hidden>
+        <button type="button" class="round" id="pauseB" aria-label="일시정지">
+          <svg id="icPause" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg id="icPlay" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <span id="pauseL">일시정지</span>
+      </div>
+      <div class="ctl main">
+        <button type="button" class="big" id="mainB" aria-label="녹음 시작"><span class="ci" id="mainIc"></span></button>
+        <span id="mainL">녹음 시작</span>
+      </div>
+    </div>
+  </main>
+
+  <main id="doneView" hidden>
+    <div class="done">
+      <div class="meta" style="align-items:flex-start;text-align:left;width:100%">
+        <span class="when" id="when2"></span>
+        <span style="font-size:30px;font-weight:700" id="title2"></span>
+      </div>
+      <div class="file">
+        <div style="flex:1;min-width:0">
+          <div class="fname" id="fname"></div>
+          <div class="fsub" id="fsub"></div>
+          <audio id="player" controls preload="metadata"></audio>
+        </div>
+      </div>
+      <div class="saved" id="savedMsg" hidden></div>
+      <button type="button" class="primary" id="shareB">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/></svg><span id="shareL">구글 드라이브 ‘회의녹음’에 저장</span>
+      </button>
+      <div class="row">
+        <button type="button" class="sec" id="dlB">이 기기에 내려받기</button>
+        <button type="button" class="sec" id="newB">새로 녹음</button>
+      </div>
+      <div class="guide" id="guide"></div>
+      <p class="note">저장하기 전에 이 페이지를 닫아도 녹음은 이 기기에 남아 있어, 다시 열면 이어서 저장할 수 있습니다. 개인 PC가 켜져 있으면 저장된 녹음으로 화자를 나눈 대본을 같은 폴더에 만듭니다.</p>
+    </div>
+  </main>
+
+  <footer class="foot" id="foot">
+    <span>녹음은 이 기기에만 있습니다. 어디로도 보내지 않습니다.</span>
+    <span>녹음 중에는 화면을 켜 두고 이 탭에 있어 주세요.</span>
+  </footer>
+</div>
+<script>
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const P = new URLSearchParams(location.search);
+const pad = (n) => String(n).padStart(2, "0");
+const now = new Date();
+const D = P.get("d") || `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+const TM = P.get("tm") || "";
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (P.get("back") && /^https:\/\/claude\.ai\//.test(P.get("back"))) $("back").href = P.get("back");
+const whenText = (d, tm) => { const [y, m, dd] = d.split("-"); let s = `${y}년 ${+m}월 ${+dd}일`; if (tm) { const [h, mi] = tm.split(":").map(Number); s += ` ${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${pad(mi)}`; } return s; };
+$("when").textContent = whenText(D, TM);
+$("title").value = (P.get("t") || "").slice(0, 60);
+
+/* ---------- 상태 ---------- */
+const S = { st: "idle", rec: null, stream: null, chunks: [], mime: "", ext: "m4a", t0: 0, acc: 0, timer: 0, raf: 0, an: null, ac: null, lock: null, sid: "", blob: null, saved: false, title: "", d: D, tm: TM, dur: 0 };
+const fmt = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600); return (h ? h + ":" : "") + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60); };
+const elapsed = () => S.acc + (S.st === "rec" ? Date.now() - S.t0 : 0);
+function setStatus(cls, t) { const s = $("status"); s.className = "status " + cls; $("statusT").textContent = t; }
+function showErr(msg) { const e = $("err"); e.textContent = msg; e.hidden = !msg; }
+
+/* ---------- 자동 백업 (IndexedDB) ---------- */
+let dbp = null;
+function db() {
+  if (dbp) return dbp;
+  dbp = new Promise((ok, no) => { try { const r = indexedDB.open("meeting-rec", 1); r.onupgradeneeded = () => { r.result.createObjectStore("sessions", { keyPath: "id" }); r.result.createObjectStore("chunks", { autoIncrement: true }).createIndex("sid", "sid"); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
+  return dbp;
+}
+async function tx(stores, mode, fn) { const d = await db(); return new Promise((ok, no) => { const t = d.transaction(stores, mode); let out; t.oncomplete = () => ok(out); t.onerror = () => no(t.error); out = fn(t); }); }
+const bk = {
+  session: (o) => tx(["sessions"], "readwrite", (t) => t.objectStore("sessions").put(o)).catch(() => {}),
+  chunk: (sid, data) => tx(["chunks"], "readwrite", (t) => t.objectStore("chunks").add({ sid, data })).catch(() => {}),
+  drop: (sid) => tx(["sessions", "chunks"], "readwrite", (t) => { t.objectStore("sessions").delete(sid); const ix = t.objectStore("chunks").index("sid"); ix.openCursor(IDBKeyRange.only(sid)).onsuccess = (e) => { const c = e.target.result; if (c) { c.delete(); c.continue(); } }; }).catch(() => {}),
+  pending: () => tx(["sessions"], "readonly", (t) => { const r = t.objectStore("sessions").getAll(); return r; }).then((r) => (r.result || []).filter((s) => !s.saved)).catch(() => []),
+  chunks: (sid) => tx(["chunks"], "readonly", (t) => t.objectStore("chunks").index("sid").getAll(IDBKeyRange.only(sid))).then((r) => r.result.map((x) => x.data)).catch(() => []),
+};
+
+/* ---------- 녹음 ---------- */
+function pickMime() {
+  if (!window.MediaRecorder) return "";
+  for (const m of ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} }
+  return "";
+}
+async function wake() { try { if ("wakeLock" in navigator && !S.lock) { S.lock = await navigator.wakeLock.request("screen"); S.lock.addEventListener("release", () => { S.lock = null; }); } } catch {} }
+function unwake() { try { S.lock && S.lock.release(); } catch {} S.lock = null; }
+
+async function start() {
+  showErr("");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { showErr("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬이나 엣지로 열어 주세요."); return; }
+  S.title = ($("title").value.trim() || "회의").replace(/[\\/:*?"<>|]/g, " ").slice(0, 60);
+  $("mainB").disabled = true;
+  try {
+    S.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 } });
+  } catch (e) {
+    $("mainB").disabled = false;
+    showErr(e && e.name === "NotAllowedError" ? "마이크 사용이 막혀 있습니다. 주소창 왼쪽(아이패드는 ‘aA’) 메뉴에서 마이크를 허용한 뒤 다시 눌러 주세요." : "마이크를 열지 못했습니다 (" + (e && e.name || e) + ").");
+    return;
+  }
+  S.mime = pickMime(); S.ext = /mp4/.test(S.mime) ? "m4a" : "webm";
+  try { S.rec = new MediaRecorder(S.stream, S.mime ? { mimeType: S.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); }
+  catch { S.rec = new MediaRecorder(S.stream); }
+  S.mime = S.rec.mimeType || S.mime || "audio/mp4"; S.ext = /webm/.test(S.mime) ? "webm" : "m4a";
+  S.chunks = []; S.sid = "s" + Date.now(); S.saved = false; S.acc = 0; S.t0 = Date.now();
+  await bk.session({ id: S.sid, title: S.title, d: S.d, tm: S.tm, mime: S.mime, ext: S.ext, started: Date.now(), dur: 0, saved: false });
+  S.rec.ondataavailable = (e) => { if (e.data && e.data.size) { S.chunks.push(e.data); bk.chunk(S.sid, e.data); bk.session({ id: S.sid, title: S.title, d: S.d, tm: S.tm, mime: S.mime, ext: S.ext, started: S.t0, dur: elapsed(), saved: false }); } };
+  S.rec.onstop = finish;
+  S.stream.getAudioTracks().forEach((t) => t.addEventListener("ended", () => { if (S.st === "rec" || S.st === "pause") { showErr("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지는 저장할 수 있습니다."); stop(); } }));
+  S.rec.start(4000);
+  S.st = "rec";
+  meter(); wake();
+  S.timer = setInterval(tick, 250); tick();
+  $("title").disabled = true;
+  $("mainB").disabled = false; $("mainB").setAttribute("aria-label", "녹음 끝내기"); $("mainIc").className = "sq"; $("mainL").textContent = "끝내기";
+  $("pauseBox").hidden = false;
+  setStatus("rec", "녹음 중");
+}
+function tick() { $("clock").textContent = fmt(elapsed()); if (S.st === "pause") $("clock").style.opacity = (Math.floor(Date.now() / 600) % 2) ? ".35" : "1"; else $("clock").style.opacity = "1"; }
+function togglePause() {
+  if (!S.rec) return;
+  if (S.st === "rec") { S.acc += Date.now() - S.t0; S.rec.pause(); S.st = "pause"; setStatus("", "일시정지"); $("icPause").hidden = true; $("icPlay").hidden = false; $("pauseL").textContent = "계속"; $("pauseB").setAttribute("aria-label", "계속 녹음"); }
+  else if (S.st === "pause") { S.t0 = Date.now(); S.rec.resume(); S.st = "rec"; setStatus("rec", "녹음 중"); $("icPause").hidden = false; $("icPlay").hidden = true; $("pauseL").textContent = "일시정지"; $("pauseB").setAttribute("aria-label", "일시정지"); }
+}
+function stop() {
+  if (!S.rec || S.st === "stopping" || S.st === "idle") return;
+  if (S.st === "rec") S.acc += Date.now() - S.t0;
+  S.st = "stopping"; S.dur = S.acc;
+  $("mainB").disabled = true; setStatus("", "마무리 중");
+  try { S.rec.stop(); } catch { finish(); }
+}
+function finish() {
+  clearInterval(S.timer); cancelAnimationFrame(S.raf);
+  try { S.stream && S.stream.getTracks().forEach((t) => t.stop()); } catch {}
+  try { S.ac && S.ac.close(); } catch {}
+  unwake();
+  S.blob = new Blob(S.chunks, { type: S.mime.split(";")[0] });
+  bk.session({ id: S.sid, title: S.title, d: S.d, tm: S.tm, mime: S.mime, ext: S.ext, started: S.t0, dur: S.dur, saved: false });
+  showDone();
+}
+
+/* ---------- 소리 막대 ---------- */
+function meter() {
+  const cv = $("wave"), g = cv.getContext("2d");
+  const bars = 42, hist = new Array(bars).fill(0);
+  try {
+    S.ac = new (window.AudioContext || window.webkitAudioContext)();
+    const src = S.ac.createMediaStreamSource(S.stream); S.an = S.ac.createAnalyser(); S.an.fftSize = 1024; src.connect(S.an);
+  } catch { S.an = null; }
+  const buf = new Uint8Array(1024); let last = 0;
+  const draw = (ts) => {
+    S.raf = requestAnimationFrame(draw);
+    if (ts - last < 70) return; last = ts;
+    let v = 0;
+    if (S.an && S.st === "rec") { S.an.getByteTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) { const x = (buf[i] - 128) / 128; sum += x * x; } v = Math.min(1, Math.sqrt(sum / buf.length) * 4); }
+    hist.shift(); hist.push(v);
+    g.clearRect(0, 0, cv.width, cv.height);
+    const w = cv.width / bars;
+    hist.forEach((h, i) => { const bh = Math.max(10, h * cv.height); g.fillStyle = S.st === "rec" ? (h > .45 ? "#D33A2C" : h > .2 ? "#d9867d" : "#e2a8a2") : "#ece9e3"; const x = i * w + w * .3, y = (cv.height - bh) / 2; g.beginPath(); if (g.roundRect) g.roundRect(x, y, w * .4, bh, w * .2); else g.rect(x, y, w * .4, bh); g.fill(); });
+  };
+  S.raf = requestAnimationFrame(draw);
+}
+
+/* ---------- 저장 ---------- */
+const fileName = () => `${S.d} ${S.title}.${S.ext}`;
+const mb = (n) => (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + "MB";
+function showDone() {
+  S.st = "done";
+  $("recView").hidden = true; $("doneView").hidden = false; $("foot").hidden = true;
+  setStatus("ok", "녹음 끝");
+  $("when2").textContent = whenText(S.d, S.tm); $("title2").textContent = S.title;
+  $("fname").textContent = fileName();
+  $("fsub").textContent = `${fmt(S.dur)} · ${mb(S.blob.size)}`;
+  try { $("player").src = URL.createObjectURL(S.blob); } catch {}
+  const canShare = shareable();
+  $("shareL").textContent = canShare ? "구글 드라이브 ‘회의녹음’에 저장" : "파일로 저장 (드라이브 ‘회의녹음’ 폴더에)";
+  $("savedMsg").hidden = true;
+  $("guide").innerHTML = isIOS
+    ? '<h3>저장 버튼을 누르면</h3><div>1. 공유 창이 뜨면 <b>‘파일에 저장’</b>을 누릅니다.</div><div>2. <b>Drive › 내 드라이브 › 회의녹음</b>을 고르고 저장합니다. 다음부터는 마지막 위치가 먼저 나옵니다.</div><div>3. 왼쪽 위 <b>‘회의록으로’</b>를 눌러 돌아갑니다. 대본이 생기면 회의 화면의 ‘대본 넣기’에 붙여 넣습니다.</div>'
+    : '<h3>저장 버튼을 누르면</h3><div>1. 파일 저장 창이 뜨면 <b>G: › 내 드라이브 › 회의녹음</b>을 고릅니다. 한 번 고르면 다음부터 그 폴더가 먼저 열립니다.</div><div>2. 저장 창 없이 바로 내려받아지면, 크롬 설정 › 다운로드에서 ‘다운로드 전에 각 파일의 저장 위치 확인’을 켜 주세요.</div><div>3. <b>‘회의록으로’</b>를 눌러 돌아갑니다. 대본이 생기면 회의 화면의 ‘대본 넣기’에 붙여 넣습니다.</div>';
+}
+function theFile() { return new File([S.blob], fileName(), { type: S.blob.type || (S.ext === "m4a" ? "audio/mp4" : "audio/webm") }); }
+function shareable() { try { return isIOS && !!navigator.canShare && navigator.canShare({ files: [theFile()] }); } catch { return false; } }
+function markSaved(how) { S.saved = true; bk.drop(S.sid); const m = $("savedMsg"); m.textContent = how; m.hidden = false; }
+async function save() {
+  if (!S.blob) return;
+  if (shareable()) {
+    try { await navigator.share({ files: [theFile()], title: fileName() }); markSaved("저장했습니다. 개인 PC가 켜져 있으면 대본이 곧 같은 폴더에 생깁니다."); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: fileName(), id: "meeting-rec", startIn: "downloads", types: [{ description: "녹음", accept: { [S.blob.type || "audio/webm"]: ["." + S.ext] } }] });
+      const w = await h.createWritable(); await w.write(S.blob); await w.close();
+      markSaved(`‘${h.name}’로 저장했습니다. 회의녹음 폴더에 저장했다면 대본이 곧 같은 폴더에 생깁니다.`); return;
+    } catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  download();
+}
+function download() {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(S.blob); a.download = fileName(); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  markSaved("내려받았습니다. 파일을 구글 드라이브 ‘회의녹음’ 폴더로 옮겨 주세요.");
+}
+function reset() {
+  if (S.blob && !S.saved && !confirm("아직 저장하지 않았습니다. 이 녹음은 이 기기에 남겨 두고 새로 녹음할까요?")) return;
+  location.reload();
+}
+
+/* ---------- 남은 녹음 복구 ---------- */
+async function checkPending() {
+  const list = await bk.pending();
+  const s = list.sort((a, b) => b.started - a.started)[0];
+  if (!s) return;
+  const parts = await bk.chunks(s.id);
+  if (!parts.length) { bk.drop(s.id); return; }
+  $("recoverT").textContent = `저장하지 않은 녹음이 남아 있습니다: ${s.d} ${s.title} (${fmt(s.dur || 0)})`;
+  $("recover").hidden = false;
+  $("recoverYes").onclick = () => { Object.assign(S, { sid: s.id, title: s.title, d: s.d, tm: s.tm || "", mime: s.mime, ext: s.ext, dur: s.dur || 0, chunks: parts }); S.blob = new Blob(parts, { type: (s.mime || "audio/mp4").split(";")[0] }); $("recover").hidden = true; showDone(); };
+  $("recoverNo").onclick = () => { if (!confirm("이 녹음을 지울까요? 되돌릴 수 없습니다.")) return; bk.drop(s.id); $("recover").hidden = true; };
+}
+
+/* ---------- 연결 ---------- */
+$("mainB").addEventListener("click", () => { if (S.st === "idle") start(); else if (S.st === "rec" || S.st === "pause") stop(); });
+$("pauseB").addEventListener("click", togglePause);
+$("shareB").addEventListener("click", save);
+$("dlB").addEventListener("click", download);
+$("newB").addEventListener("click", reset);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && (S.st === "rec" || S.st === "pause")) wake(); });
+window.addEventListener("beforeunload", (e) => { if (S.st === "rec" || S.st === "pause" || (S.blob && !S.saved)) { e.preventDefault(); e.returnValue = ""; } });
+if (!window.MediaRecorder || !navigator.mediaDevices) showErr("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬이나 엣지로 열어 주세요.");
+checkPending();
+window.__rec = S;
+})();
+</script>
+</body>
+</html>
