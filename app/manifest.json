@@ -1,0 +1,20 @@
+{
+ "name": "회의록",
+ "short_name": "회의록",
+ "start_url": "./",
+ "display": "standalone",
+ "background_color": "#f2f2f7",
+ "theme_color": "#f2f2f7",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml"
+  },
+  {
+   "src": "icon-180.png",
+   "sizes": "180x180",
+   "type": "image/png"
+  }
+ ]
+}

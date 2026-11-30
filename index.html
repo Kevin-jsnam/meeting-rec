@@ -59,6 +59,35 @@ canvas.wave{width:min(420px,90vw);height:90px}
 .warn{padding:14px 16px;border-radius:12px;background:#fdecea;color:#8f2318;font-size:15px;line-height:1.55;width:min(560px,100%)}
 .recover{width:min(560px,100%);padding:16px 18px;border-radius:14px;background:#fff4d6;color:#5a4300;display:flex;flex-direction:column;gap:12px;font-size:15px;line-height:1.5}
 .recover .row button{height:44px}
+.capbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;font-size:14px;color:var(--muted)}
+.chip{height:40px;padding:0 16px;border-radius:20px;border:1.5px solid #d8d4cc;background:#fff;font-size:15px;font-weight:500;display:flex;align-items:center;gap:8px}
+.chip[aria-pressed="true"]{border-color:var(--accent);background:#fff8e6;color:var(--accent-ink)}
+.cap{width:min(640px,100%);max-height:30vh;overflow-y:auto;padding:14px 18px;border-radius:14px;background:var(--soft);font-size:17px;line-height:1.6;text-align:left}
+.cap .ts{font-size:12px;color:var(--muted);margin-right:8px;font-variant-numeric:tabular-nums}
+.cap .int{color:#9b978f}
+.cap:empty::before{content:"말하면 여기에 글자가 나옵니다";color:#b5b1a9}
+.capdone{display:flex;flex-direction:column;gap:10px}
+.capdone .cap{width:100%;max-height:260px;font-size:15px}
+.capnote{font-size:13px;color:var(--muted);line-height:1.5;text-align:center;width:min(560px,100%);margin:0}
+.prog{height:6px;border-radius:3px;background:#ece9e3;overflow:hidden}.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.left{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;width:100%;min-width:0}
+.side{width:min(640px,100%);display:flex;flex-direction:column;gap:14px}
+.pane{display:flex;flex-direction:column;gap:8px;min-height:0}
+.ph{display:flex;align-items:center;gap:10px;font-size:15px}
+.ph b{font-weight:700}
+.ph .st{font-size:13px;color:var(--muted);flex:1}
+.mini{height:34px;padding:0 12px;border-radius:17px;border:1px solid #d8d4cc;background:#fff;font-size:14px;font-weight:500}
+.side .cap{width:100%;max-height:34vh}
+.sum{padding:14px 18px;border-radius:14px;background:#fff8e6;border:1px solid #f1dfae;font-size:15px;line-height:1.65;white-space:pre-wrap;max-height:34vh;overflow-y:auto}
+.sum:empty::before{content:"자막이 쌓이면 1분마다 요약합니다";color:#b5a676}
+.sum.off{background:var(--soft);border-color:transparent;color:var(--muted)}
+@media (min-width:900px){
+  #recView.has-side{flex-direction:row;align-items:stretch;gap:32px;padding:24px 28px}
+  #recView.has-side .left{flex:1}
+  #recView.has-side .side{width:min(480px,42vw);max-height:calc(100vh - 120px)}
+  #recView.has-side .pane{flex:1}
+  #recView.has-side .side .cap,#recView.has-side .sum{flex:1;max-height:none}
+}
 [hidden]{display:none!important}
 @media (max-width:520px){.ctrls{gap:22px}.title{font-size:24px}.row{flex-direction:column}}
 </style>
@@ -74,17 +103,24 @@ canvas.wave{width:min(420px,90vw);height:90px}
   </header>
 
   <main id="recView">
+   <div class="left">
     <div class="recover" id="recover" hidden>
       <span id="recoverT">저장하지 않은 녹음이 남아 있습니다.</span>
       <div class="row"><button type="button" class="sec" id="recoverYes">그 녹음 저장하기</button><button type="button" class="sec" id="recoverNo">버리기</button></div>
     </div>
     <div class="warn" id="err" hidden></div>
+    <!-- rec v2 2026-11-30 -->
     <div class="meta">
       <span class="when" id="when"></span>
       <input class="title" id="title" type="text" placeholder="회의 제목" aria-label="회의 제목" maxlength="60">
     </div>
     <div class="clock" id="clock" aria-live="off">00:00</div>
     <canvas class="wave" id="wave" width="840" height="180" aria-hidden="true"></canvas>
+    <div class="capbar" id="capBar" hidden>
+      <button type="button" class="chip" id="capT" aria-pressed="false">실시간 자막 <span id="capTL">꺼짐</span></button>
+      <span id="capHint"></span>
+    </div>
+    <p class="capnote" id="capNote" hidden>실시간 자막은 참고용입니다. 켜면 음성이 브라우저의 음성 인식 서버(크롬은 구글, 사파리는 애플)로 보내집니다. 회의록 앱에서 열었으면 자막이 회의록 화면에도 나타나고, 요약은 회의록 앱이 만듭니다. 화자를 나눈 정식 대본은 저장 후 개인 PC가 만듭니다.</p>
     <div class="ctrls">
       <div class="ctl" id="pauseBox" hidden>
         <button type="button" class="round" id="pauseB" aria-label="일시정지">
@@ -98,6 +134,17 @@ canvas.wave{width:min(420px,90vw);height:90px}
         <span id="mainL">녹음 시작</span>
       </div>
     </div>
+   </div>
+   <aside class="side" id="side" hidden>
+    <section class="pane">
+     <div class="ph"><b>스크립트</b><span class="st" id="capSt">참고용 자막</span></div>
+     <div class="cap" id="cap" aria-live="polite"></div>
+    </section>
+    <section class="pane" id="sumPane">
+     <div class="ph"><b>실시간 요약</b><span class="st" id="sumSt"></span><button type="button" class="mini" id="sumNow" hidden>지금 요약</button></div>
+     <div class="sum" id="sum"></div>
+    </section>
+   </aside>
   </main>
 
   <main id="doneView" hidden>
@@ -114,6 +161,7 @@ canvas.wave{width:min(420px,90vw);height:90px}
         </div>
       </div>
       <div class="saved" id="savedMsg" hidden></div>
+      <div class="prog" id="prog" hidden><i id="progI"></i></div>
       <button type="button" class="primary" id="shareB">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/></svg><span id="shareL">구글 드라이브 ‘회의녹음’에 저장</span>
       </button>
@@ -121,13 +169,22 @@ canvas.wave{width:min(420px,90vw);height:90px}
         <button type="button" class="sec" id="dlB">이 기기에 내려받기</button>
         <button type="button" class="sec" id="newB">새로 녹음</button>
       </div>
+      <button type="button" class="sec" id="altB" hidden style="flex:none">다른 방법으로 저장 (공유 창·파일 저장)</button>
+      <div class="capdone" id="sumDone" hidden>
+        <div class="row" style="align-items:center;flex-direction:row"><b style="flex:1;font-weight:700">회의 요약 (자막 기준, 참고용)</b><button type="button" class="sec" id="sumCopy" style="flex:none;padding:0 18px;height:42px">복사</button></div>
+        <div class="sum" id="sumAll"></div>
+      </div>
+      <div class="capdone" id="capDone" hidden>
+        <div class="row" style="align-items:center;flex-direction:row"><b style="flex:1;font-weight:700">실시간 자막 (참고용)</b><button type="button" class="sec" id="capCopy" style="flex:none;padding:0 18px;height:42px">복사</button></div>
+        <div class="cap" id="capAll"></div>
+      </div>
       <div class="guide" id="guide"></div>
       <p class="note">저장하기 전에 이 페이지를 닫아도 녹음은 이 기기에 남아 있어, 다시 열면 이어서 저장할 수 있습니다. 개인 PC가 켜져 있으면 저장된 녹음으로 화자를 나눈 대본을 같은 폴더에 만듭니다.</p>
     </div>
   </main>
 
   <footer class="foot" id="foot">
-    <span>녹음은 이 기기에만 있습니다. 어디로도 보내지 않습니다.</span>
+    <span>녹음 파일은 저장을 누르기 전까지 이 기기에만 있습니다.</span>
     <span>녹음 중에는 화면을 켜 두고 이 탭에 있어 주세요.</span>
   </footer>
 </div>
@@ -151,6 +208,8 @@ const S = { st: "idle", rec: null, stream: null, chunks: [], mime: "", ext: "m4a
 const fmt = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600); return (h ? h + ":" : "") + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60); };
 const elapsed = () => S.acc + (S.st === "rec" ? Date.now() - S.t0 : 0);
 function setStatus(cls, t) { const s = $("status"); s.className = "status " + cls; $("statusT").textContent = t; }
+const SANDBOX = (() => { try { return self.origin === "null" || !window.isSecureContext; } catch { return true; } })();
+const SANDBOX_MSG = "회의록 앱에서 바로 열린 창이라 마이크가 막혔습니다. 사파리 새 탭에서 kevin-jsnam.github.io/meeting-rec 을 직접 열어 주세요 (홈 화면에 추가해 두면 편합니다).";
 function showErr(msg) { const e = $("err"); e.textContent = msg; e.hidden = !msg; }
 
 /* ---------- 자동 백업 (IndexedDB) ---------- */
@@ -169,6 +228,110 @@ const bk = {
   chunks: (sid) => tx(["chunks"], "readonly", (t) => t.objectStore("chunks").index("sid").getAll(IDBKeyRange.only(sid))).then((r) => r.result.map((x) => x.data)).catch(() => []),
 };
 
+/* ---------- 설정: 구글 드라이브 바로 저장 ---------- */
+// Google Cloud에서 발급한 값 세 개를 넣으면 '바로 저장'이 켜진다. 비어 있으면 공유 창·파일 저장 방식.
+const G = { clientId: "176928336801-gt6a47af8kacast6dl5f98he2ok990tu.apps.googleusercontent.com", apiKey: "AIzaSyByGYCPKKRyFrKbntUEDCs82WdJ-Tc4EXM", appId: "176928336801" };
+const G_ON = !!(G.clientId && G.apiKey && G.appId);
+
+/* ---------- 실시간 자막 (Web Speech) ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const C = { on: false, r: null, lines: [], interim: "", want: false, fails: 0 };
+function esc(t) { return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function capRender() {
+  const box = $("cap"); if (box.hidden) return;
+  const tail = C.lines.slice(-30).map((l) => `<div><span class="ts">${fmt(l.t)}</span>${esc(l.text)}</div>`).join("");
+  box.innerHTML = tail + (C.interim ? `<div class="int">${esc(C.interim)}</div>` : "");
+  box.scrollTop = box.scrollHeight;
+}
+function capSet(on) {
+  C.on = on; $("capT").setAttribute("aria-pressed", on ? "true" : "false"); $("capTL").textContent = on ? "켜짐" : "꺼짐";
+  $("side").hidden = !on; $("capNote").hidden = !on; $("recView").classList.toggle("has-side", on);
+  if (S.st === "rec") { if (on) capStart(); else capStop(); }
+  capRender();
+}
+/* ---------- 회의록 앱으로 자막 보내기 (이 탭을 연 회의록 화면에만) ---------- */
+function toApp(msg) { try { if (window.opener && !window.opener.closed) window.opener.postMessage(msg, "*"); } catch {} }
+let lastPartialSent = 0;
+function capStart() {
+  if (!SR || !C.on) return;
+  C.want = true;
+  if (C.r) return;
+  const r = new SR(); C.r = r;
+  r.lang = "ko-KR"; r.continuous = true; r.interimResults = true;
+  r.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript.trim();
+      if (e.results[i].isFinal) { if (t) { const ln = { t: elapsed(), text: t }; C.lines.push(ln); toApp({ type: "rec-live", ms: elapsed(), lines: [{ ms: ln.t, text: t }], partial: "" }); } } else interim += t + " ";
+    }
+    C.interim = interim.trim(); C.fails = 0; capRender();
+    if (C.interim && Date.now() - lastPartialSent > 400) { lastPartialSent = Date.now(); toApp({ type: "rec-live", ms: elapsed(), lines: [], partial: C.interim }); }
+  };
+  r.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { C.want = false; $("capHint").textContent = "이 기기에서는 실시간 자막을 쓸 수 없습니다. 녹음은 계속됩니다."; }
+    else if (e.error !== "no-speech" && e.error !== "aborted") C.fails++;
+  };
+  r.onend = () => { C.r = null; C.interim = ""; capRender(); if (C.want && S.st === "rec" && C.fails < 5) setTimeout(capStart, 250); };
+  try { r.start(); } catch { C.r = null; }
+}
+function capStop() { C.want = false; try { if (C.r) C.r.stop(); } catch {} }
+/* ---------- 실시간 요약 (Gemini) ---------- */
+// Google AI Studio / Cloud에서 받은 Gemini API 키(웹사이트 제한을 건 것)를 넣으면 켜진다.
+const AI = { key: "", model: "gemini-2.5-flash" };
+const AI_ON = !!AI.key;
+const SM = { text: "", lastLen: 0, busy: false, at: 0, timer: 0, err: 0 };
+function sumShow() {
+  const el = $("sum");
+  if (!AI_ON) { $("sumPane").hidden = true; return; }
+  el.className = "sum"; el.textContent = SM.text;
+}
+function sumTick() {
+  if (!AI_ON || !C.on || S.st !== "rec") return;
+  const n = capText().length;
+  if (n - SM.lastLen >= 150 && Date.now() - SM.at > 55000) summarize();
+}
+async function summarize() {
+  if (!AI_ON || SM.busy) return null;
+  const tx = capText(); if (!tx.trim()) return null;
+  SM.busy = true; SM.at = Date.now(); const len = tx.length; $("sumSt").textContent = "요약 중…";
+  const prompt = `너는 회의 기록 담당자다. 아래는 진행 중인 회의의 음성 인식 자막이다. 오타와 끊김이 있고 화자 구분은 없다.
+지금까지의 내용을 한국어로 짧게 정리하라. 자막에 없는 내용은 추측하지 않는다. 굵게 표시 같은 마크다운 기호는 쓰지 않는다.
+형식 (해당 없는 항목은 통째로 생략):
+■ 지금 논의 중
+한 줄
+■ 주요 내용
+• 최대 5개, 한 줄씩
+■ 결정
+• 
+■ 할 일
+• 내용 (담당자가 언급되면 함께)
+■ 확인 필요
+• 
+
+회의 제목: ${S.title}
+자막:
+` + tx.slice(-40000);
+  try {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + AI.model + ":generateContent", {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": AI.key },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 1200, thinkingConfig: { thinkingBudget: 0 } } }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+    const out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((x) => x.text || "").join("").trim();
+    if (out) { SM.text = out; SM.lastLen = len; sumShow(); }
+    const d = new Date(); $("sumSt").textContent = pad(d.getHours()) + ":" + pad(d.getMinutes()) + " 기준"; SM.err = 0;
+    return out;
+  } catch (e) {
+    SM.err++; $("sumSt").textContent = "요약 실패: " + String(e && e.message || e).slice(0, 60);
+    return null;
+  } finally { SM.busy = false; }
+}
+function sumStart() { if (AI_ON && !SM.timer) SM.timer = setInterval(sumTick, 10000); }
+function sumStop() { clearInterval(SM.timer); SM.timer = 0; }
+
+function capText() { return C.lines.map((l) => `[${fmt(l.t)}] ${l.text}`).join("\n"); }
+
 /* ---------- 녹음 ---------- */
 function pickMime() {
   if (!window.MediaRecorder) return "";
@@ -183,45 +346,61 @@ async function start() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { showErr("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬이나 엣지로 열어 주세요."); return; }
   S.title = ($("title").value.trim() || "회의").replace(/[\\/:*?"<>|]/g, " ").slice(0, 60);
   $("mainB").disabled = true;
+  try { S.ac = new (window.AudioContext || window.webkitAudioContext)(); S.ac.resume && S.ac.resume(); } catch { S.ac = null; }
   try {
-    S.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 } });
+    try { S.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
+    catch (e1) { if (e1 && (e1.name === "NotAllowedError" || e1.name === "SecurityError")) throw e1; S.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   } catch (e) {
     $("mainB").disabled = false;
-    showErr(e && e.name === "NotAllowedError" ? "마이크 사용이 막혀 있습니다. 주소창 왼쪽(아이패드는 ‘aA’) 메뉴에서 마이크를 허용한 뒤 다시 눌러 주세요." : "마이크를 열지 못했습니다 (" + (e && e.name || e) + ").");
+    try { S.ac && S.ac.close(); } catch {} S.ac = null;
+    showErr(e && (e.name === "NotAllowedError" || e.name === "SecurityError")
+      ? (SANDBOX ? SANDBOX_MSG : "마이크 사용이 막혀 있습니다. 아이패드: 주소창의 ‘aA’ → 웹 사이트 설정 → 마이크 → 허용 후 다시 눌러 주세요. 노트북: 주소창 왼쪽 아이콘에서 마이크 허용.") + " (" + e.name + ")"
+      : "마이크를 열지 못했습니다 (" + (e && e.name || "") + " " + (e && e.message || e) + ").");
     return;
   }
+  try {
   S.mime = pickMime(); S.ext = /mp4/.test(S.mime) ? "m4a" : "webm";
   try { S.rec = new MediaRecorder(S.stream, S.mime ? { mimeType: S.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); }
   catch { S.rec = new MediaRecorder(S.stream); }
   S.mime = S.rec.mimeType || S.mime || "audio/mp4"; S.ext = /webm/.test(S.mime) ? "webm" : "m4a";
   S.chunks = []; S.sid = "s" + Date.now(); S.saved = false; S.acc = 0; S.t0 = Date.now();
-  await bk.session({ id: S.sid, title: S.title, d: S.d, tm: S.tm, mime: S.mime, ext: S.ext, started: Date.now(), dur: 0, saved: false });
+  bk.session({ id: S.sid, title: S.title, d: S.d, tm: S.tm, mime: S.mime, ext: S.ext, started: Date.now(), dur: 0, saved: false });
   S.rec.ondataavailable = (e) => { if (e.data && e.data.size) { S.chunks.push(e.data); bk.chunk(S.sid, e.data); bk.session({ id: S.sid, title: S.title, d: S.d, tm: S.tm, mime: S.mime, ext: S.ext, started: S.t0, dur: elapsed(), saved: false }); } };
   S.rec.onstop = finish;
   S.stream.getAudioTracks().forEach((t) => t.addEventListener("ended", () => { if (S.st === "rec" || S.st === "pause") { showErr("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지는 저장할 수 있습니다."); stop(); } }));
   S.rec.start(4000);
   S.st = "rec";
-  meter(); wake();
+  meter(); wake(); capStart(); sumStart();
+  toApp({ type: "rec-live", ms: 0, lines: [], partial: "", start: true, cap: C.on && !!SR });
+  // 아이패드에서 자막(음성 인식)이 마이크를 빼앗아 녹음이 멈추면 자막을 끈다
+  S.stream.getAudioTracks().forEach((t) => t.addEventListener("mute", () => { if (C.on && (S.st === "rec")) { capSet(false); showErr("이 기기에서는 자막과 녹음을 같이 쓸 수 없어 자막을 껐습니다. 녹음은 계속됩니다."); } }));
   S.timer = setInterval(tick, 250); tick();
   $("title").disabled = true;
   $("mainB").disabled = false; $("mainB").setAttribute("aria-label", "녹음 끝내기"); $("mainIc").className = "sq"; $("mainL").textContent = "끝내기";
   $("pauseBox").hidden = false;
   setStatus("rec", "녹음 중");
+  } catch (e) {
+    try { S.stream && S.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    try { S.ac && S.ac.close(); } catch {} S.ac = null; S.st = "idle";
+    $("mainB").disabled = false;
+    showErr("녹음을 시작하지 못했습니다 (" + (e && e.name || "") + " " + (e && e.message || e) + "). 이 화면을 캡처해 보내 주세요.");
+  }
 }
 function tick() { $("clock").textContent = fmt(elapsed()); if (S.st === "pause") $("clock").style.opacity = (Math.floor(Date.now() / 600) % 2) ? ".35" : "1"; else $("clock").style.opacity = "1"; }
 function togglePause() {
   if (!S.rec) return;
-  if (S.st === "rec") { S.acc += Date.now() - S.t0; S.rec.pause(); S.st = "pause"; setStatus("", "일시정지"); $("icPause").hidden = true; $("icPlay").hidden = false; $("pauseL").textContent = "계속"; $("pauseB").setAttribute("aria-label", "계속 녹음"); }
-  else if (S.st === "pause") { S.t0 = Date.now(); S.rec.resume(); S.st = "rec"; setStatus("rec", "녹음 중"); $("icPause").hidden = false; $("icPlay").hidden = true; $("pauseL").textContent = "일시정지"; $("pauseB").setAttribute("aria-label", "일시정지"); }
+  if (S.st === "rec") { S.acc += Date.now() - S.t0; S.rec.pause(); S.st = "pause"; capStop(); setStatus("", "일시정지"); $("icPause").hidden = true; $("icPlay").hidden = false; $("pauseL").textContent = "계속"; $("pauseB").setAttribute("aria-label", "계속 녹음"); }
+  else if (S.st === "pause") { S.t0 = Date.now(); S.rec.resume(); S.st = "rec"; capStart(); setStatus("rec", "녹음 중"); $("icPause").hidden = false; $("icPlay").hidden = true; $("pauseL").textContent = "일시정지"; $("pauseB").setAttribute("aria-label", "일시정지"); }
 }
 function stop() {
   if (!S.rec || S.st === "stopping" || S.st === "idle") return;
   if (S.st === "rec") S.acc += Date.now() - S.t0;
-  S.st = "stopping"; S.dur = S.acc;
+  S.st = "stopping"; S.dur = S.acc; capStop();
   $("mainB").disabled = true; setStatus("", "마무리 중");
   try { S.rec.stop(); } catch { finish(); }
 }
 function finish() {
+  sumStop(); toApp({ type: "rec-end", ms: S.dur });
   clearInterval(S.timer); cancelAnimationFrame(S.raf);
   try { S.stream && S.stream.getTracks().forEach((t) => t.stop()); } catch {}
   try { S.ac && S.ac.close(); } catch {}
@@ -236,7 +415,8 @@ function meter() {
   const cv = $("wave"), g = cv.getContext("2d");
   const bars = 42, hist = new Array(bars).fill(0);
   try {
-    S.ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (!S.ac) S.ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (S.ac.state === "suspended" && S.ac.resume) S.ac.resume();
     const src = S.ac.createMediaStreamSource(S.stream); S.an = S.ac.createAnalyser(); S.an.fftSize = 1024; src.connect(S.an);
   } catch { S.an = null; }
   const buf = new Uint8Array(1024); let last = 0;
@@ -265,16 +445,30 @@ function showDone() {
   $("fsub").textContent = `${fmt(S.dur)} · ${mb(S.blob.size)}`;
   try { $("player").src = URL.createObjectURL(S.blob); } catch {}
   const canShare = shareable();
-  $("shareL").textContent = canShare ? "구글 드라이브 ‘회의녹음’에 저장" : "파일로 저장 (드라이브 ‘회의녹음’ 폴더에)";
+  $("shareL").textContent = G_ON ? "구글 드라이브 ‘회의녹음’에 바로 저장" : canShare ? "구글 드라이브 ‘회의녹음’에 저장" : "파일로 저장 (드라이브 ‘회의녹음’ 폴더에)";
+  $("altB").hidden = !G_ON;
+  if (AI_ON && C.lines.length) {
+    $("sumDone").hidden = false; $("sumAll").textContent = SM.text || "마지막 요약을 만드는 중…";
+    (capText().length > SM.lastLen ? summarize() : Promise.resolve(SM.text)).then((t) => { $("sumAll").textContent = t || SM.text || "요약을 만들지 못했습니다."; });
+  }
+  if (C.lines.length) { $("capDone").hidden = false; $("capAll").innerHTML = C.lines.map((l) => `<div><span class="ts">${fmt(l.t)}</span>${esc(l.text)}</div>`).join(""); }
+  if (G_ON) gLoad().catch(() => {});
   $("savedMsg").hidden = true;
-  $("guide").innerHTML = isIOS
+  $("guide").innerHTML = G_ON
+    ? '<h3>바로 저장</h3><div>처음 한 번만 구글 로그인·권한 허락과 <b>회의녹음</b> 폴더 고르기를 합니다. 다음부터는 누르면 바로 올라갑니다.</div><div>올라가면 개인 PC가 켜져 있을 때 화자를 나눈 대본이 같은 폴더에 생깁니다. <b>‘회의록으로’</b>를 눌러 돌아가 ‘대본 넣기’에 붙여 넣습니다.</div>'
+    : isIOS
     ? '<h3>저장 버튼을 누르면</h3><div>1. 공유 창이 뜨면 <b>‘파일에 저장’</b>을 누릅니다.</div><div>2. <b>Drive › 내 드라이브 › 회의녹음</b>을 고르고 저장합니다. 다음부터는 마지막 위치가 먼저 나옵니다.</div><div>3. 왼쪽 위 <b>‘회의록으로’</b>를 눌러 돌아갑니다. 대본이 생기면 회의 화면의 ‘대본 넣기’에 붙여 넣습니다.</div>'
     : '<h3>저장 버튼을 누르면</h3><div>1. 파일 저장 창이 뜨면 <b>G: › 내 드라이브 › 회의녹음</b>을 고릅니다. 한 번 고르면 다음부터 그 폴더가 먼저 열립니다.</div><div>2. 저장 창 없이 바로 내려받아지면, 크롬 설정 › 다운로드에서 ‘다운로드 전에 각 파일의 저장 위치 확인’을 켜 주세요.</div><div>3. <b>‘회의록으로’</b>를 눌러 돌아갑니다. 대본이 생기면 회의 화면의 ‘대본 넣기’에 붙여 넣습니다.</div>';
 }
 function theFile() { return new File([S.blob], fileName(), { type: S.blob.type || (S.ext === "m4a" ? "audio/mp4" : "audio/webm") }); }
 function shareable() { try { return isIOS && !!navigator.canShare && navigator.canShare({ files: [theFile()] }); } catch { return false; } }
-function markSaved(how) { S.saved = true; bk.drop(S.sid); const m = $("savedMsg"); m.textContent = how; m.hidden = false; }
+function markSaved(how) { S.saved = true; bk.drop(S.sid); const m = $("savedMsg"); m.style.background = ""; m.style.color = ""; m.textContent = how; m.hidden = false; }
 async function save() {
+  if (!S.blob) return;
+  if (G_ON) return gSave();
+  return saveLocal();
+}
+async function saveLocal() {
   if (!S.blob) return;
   if (shareable()) {
     try { await navigator.share({ files: [theFile()], title: fileName() }); markSaved("저장했습니다. 개인 PC가 켜져 있으면 대본이 곧 같은 폴더에 생깁니다."); return; }
@@ -289,6 +483,80 @@ async function save() {
   }
   download();
 }
+/* ---------- 구글 드라이브 바로 저장 (drive.file 권한: 이 페이지가 올린 파일과 고른 폴더만) ---------- */
+const GD = { tok: "", exp: 0, tc: null, loading: null, busy: false };
+function gScript(src) { return new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = src; sc.async = true; sc.onload = ok; sc.onerror = () => no(new Error("구글 연결 파일을 불러오지 못했습니다.")); document.head.append(sc); }); }
+function gLoad() {
+  if (GD.loading) return GD.loading;
+  GD.loading = Promise.all([
+    gScript("https://accounts.google.com/gsi/client"),
+    gScript("https://apis.google.com/js/api.js").then(() => new Promise((ok) => gapi.load("picker", ok))),
+  ]).then(() => {
+    GD.tc = google.accounts.oauth2.initTokenClient({ client_id: G.clientId, scope: "https://www.googleapis.com/auth/drive.file", callback: () => {} });
+  }).catch((e) => { GD.loading = null; throw e; });
+  return GD.loading;
+}
+function gToken() {
+  return new Promise((ok, no) => {
+    if (GD.tok && Date.now() < GD.exp - 60000) return ok(GD.tok);
+    if (!GD.tc) return no(new Error("구글 연결을 아직 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요."));
+    GD.tc.callback = (r) => { if (r && r.access_token) { GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; ok(GD.tok); } else no(new Error((r && r.error) || "로그인이 취소됐습니다.")); };
+    GD.tc.error_callback = (e) => no(new Error(e && e.type === "popup_closed" ? "로그인 창이 닫혔습니다." : e && e.type === "popup_failed_to_open" ? "팝업이 막혔습니다. 브라우저 팝업 차단을 풀어 주세요." : (e && e.type) || "로그인 실패"));
+    let seen = null; try { seen = localStorage.getItem("rec.gok"); } catch {}
+    GD.tc.requestAccessToken({ prompt: seen ? "" : "consent" });
+  });
+}
+function gFolder() { try { return JSON.parse(localStorage.getItem("rec.folder") || "null"); } catch { return null; } }
+function gPick(tok) {
+  return new Promise((ok, no) => {
+    const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes("application/vnd.google-apps.folder").setParent("root");
+    const pk = new google.picker.PickerBuilder().setTitle("녹음을 넣을 ‘회의녹음’ 폴더를 고르세요").addView(view).setOAuthToken(tok).setDeveloperKey(G.apiKey).setAppId(G.appId).setLocale("ko")
+      .setCallback((d) => {
+        if (d.action === google.picker.Action.PICKED) { const f = d.docs[0]; const v = { id: f.id, name: f.name }; try { localStorage.setItem("rec.folder", JSON.stringify(v)); } catch {} ok(v); }
+        else if (d.action === google.picker.Action.CANCEL) no(new Error("폴더 고르기를 취소했습니다."));
+      }).build();
+    pk.setVisible(true);
+  });
+}
+async function gUpload(tok, folder, blob, name, mime) {
+  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name", {
+    method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime },
+    body: JSON.stringify({ name, parents: [folder.id] }),
+  });
+  if (r.status === 404 || r.status === 403) { const e = new Error("folder"); e.code = r.status; throw e; }
+  if (r.status === 401) { GD.tok = ""; throw new Error("로그인이 만료됐습니다. 다시 눌러 주세요."); }
+  if (!r.ok) throw new Error("업로드 준비 실패 (" + r.status + ")");
+  const loc = r.headers.get("Location");
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest(); x.open("PUT", loc); x.setRequestHeader("Content-Type", mime);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $("progI").style.width = Math.round(e.loaded / e.total * 100) + "%"; };
+    x.onload = () => (x.status >= 200 && x.status < 300 ? ok(JSON.parse(x.responseText || "{}")) : no(new Error("업로드 실패 (" + x.status + ")")));
+    x.onerror = () => no(new Error("인터넷 연결을 확인해 주세요."));
+    x.send(blob);
+  });
+}
+async function gSave() {
+  if (GD.busy) return; GD.busy = true;
+  const btn = $("shareB"); btn.disabled = true; $("shareL").textContent = "구글 연결 중…";
+  try {
+    if (!GD.tc) await gLoad();
+    const tok = await gToken();
+    try { localStorage.setItem("rec.gok", "1"); } catch {}
+    let folder = gFolder();
+    if (!folder) { $("shareL").textContent = "폴더 고르는 중…"; folder = await gPick(tok); }
+    $("shareL").textContent = "올리는 중…"; $("prog").hidden = false; $("progI").style.width = "0";
+    const mime = S.blob.type || (S.ext === "m4a" ? "audio/mp4" : "audio/webm");
+    try { await gUpload(tok, folder, S.blob, fileName(), mime); }
+    catch (e) { if (e.message !== "folder") throw e; try { localStorage.removeItem("rec.folder"); } catch {} folder = await gPick(tok); await gUpload(tok, folder, S.blob, fileName(), mime); }
+    markSaved(`드라이브 ‘${folder.name}’ 폴더에 올렸습니다. 개인 PC가 켜져 있으면 대본이 곧 같은 폴더에 생깁니다.`);
+    $("shareL").textContent = "저장됨";
+  } catch (e) {
+    btn.disabled = false; $("shareL").textContent = "구글 드라이브 ‘회의녹음’에 바로 저장";
+    const el = $("savedMsg"); el.hidden = false; el.style.background = "#fdecea"; el.style.color = "#8f2318";
+    el.textContent = ((e && e.message) || String(e)) + " — ‘다른 방법으로 저장’도 쓸 수 있습니다.";
+  } finally { GD.busy = false; $("prog").hidden = true; }
+}
+
 function download() {
   const a = document.createElement("a"); a.href = URL.createObjectURL(S.blob); a.download = fileName(); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
   markSaved("내려받았습니다. 파일을 구글 드라이브 ‘회의녹음’ 폴더로 옮겨 주세요.");
@@ -316,10 +584,45 @@ $("mainB").addEventListener("click", () => { if (S.st === "idle") start(); else 
 $("pauseB").addEventListener("click", togglePause);
 $("shareB").addEventListener("click", save);
 $("dlB").addEventListener("click", download);
+$("altB").addEventListener("click", saveLocal);
+$("sumNow").addEventListener("click", () => summarize());
+$("sumCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("sumAll").textContent); $("sumCopy").textContent = "복사됨"; } catch { $("sumCopy").textContent = "길게 눌러 복사"; } });
+// '회의록으로': 녹음 탭은 그대로 두고 회의록 탭으로만 옮긴다 (이 탭을 다른 페이지로 바꾸지 않음)
+$("back").addEventListener("click", (e) => {
+  e.preventDefault();
+  let moved = false;
+  try { if (window.opener && !window.opener.closed) { window.opener.focus(); moved = true; } } catch {}
+  setTimeout(() => { if (!moved || document.visibilityState === "visible") window.open($("back").href, "meeting-notes"); }, moved ? 400 : 0);
+});
+// 회의록 앱이 이미 열린 녹음 탭을 다시 부르면 제목·날짜를 새 회의로 바꾼다 (녹음 전일 때만)
+window.addEventListener("message", (e) => {
+  if (!(e.source && e.source === window.opener) && !/^https:\/\/([a-z0-9-]+\.)*claude(usercontent)?\.(ai|com)$/.test(e.origin)) return;
+  const m = e.data || {};
+  if (m.type !== "rec-meta" || S.st !== "idle") return;
+  if (m.t) $("title").value = String(m.t).slice(0, 60);
+  if (m.d) S.d = String(m.d).slice(0, 10);
+  S.tm = m.tm ? String(m.tm).slice(0, 8) : "";
+  try { $("when").textContent = whenText(S.d, S.tm); } catch {}
+});
+$("capT").addEventListener("click", () => { capSet(!C.on); try { localStorage.setItem("rec.cap", C.on ? "1" : "0"); } catch {} });
+$("capCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(capText()); $("capCopy").textContent = "복사됨"; }
+  catch { const r = document.createRange(); r.selectNodeContents($("capAll")); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); $("capCopy").textContent = "선택됨 · 복사하세요"; }
+});
+if (SR) {
+  $("capBar").hidden = false;
+  let pref = null; try { pref = localStorage.getItem("rec.cap"); } catch {}
+  if (isIOS) $("capHint").textContent = "아이패드는 시험 기능입니다";
+  // 회의록 앱에서 열었으면 자막을 기본으로 켠다 (회의록 화면에 스크립트를 보내기 위해)
+  capSet(pref !== null ? pref === "1" : (!!window.opener || !isIOS));
+  if (window.opener) $("capHint").textContent = "회의록 화면에도 나옵니다";
+}
+sumShow(); if (AI_ON) $("sumNow").hidden = false;
 $("newB").addEventListener("click", reset);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && (S.st === "rec" || S.st === "pause")) wake(); });
 window.addEventListener("beforeunload", (e) => { if (S.st === "rec" || S.st === "pause" || (S.blob && !S.saved)) { e.preventDefault(); e.returnValue = ""; } });
 if (!window.MediaRecorder || !navigator.mediaDevices) showErr("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬이나 엣지로 열어 주세요.");
+if (SANDBOX) showErr(SANDBOX_MSG);
 checkPending();
 window.__rec = S;
 })();

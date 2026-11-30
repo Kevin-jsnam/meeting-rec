@@ -1,0 +1,732 @@
+/* 회의록 웹 서비스 — claude.ai 기능 대신 구글 계정·드라이브·Gemini·브라우저 녹음을 붙이는 연결 층
+   app.js는 window.claude.use(name)으로 저장소(db)·AI(sample)·받아쓰기(dictation) 등을 받는다. */
+(() => {
+"use strict";
+const CFG = Object.assign({
+  clientId: "176928336801-gt6a47af8kacast6dl5f98he2ok990tu.apps.googleusercontent.com",
+  apiKey: "AIzaSyByGYCPKKRyFrKbntUEDCs82WdJ-Tc4EXM",
+  appId: "176928336801",
+  model: "gemini-2.5-flash",
+  dataFolder: "회의록 데이터",
+  recFolder: "MEETING_INBOX",
+}, window.MNW_CFG || {});
+const SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
+const BIG = new Set(["photos", "inks", "transcripts"]); // 문서마다 파일 하나
+const LS = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+  json(k, d) { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch { return d; } },
+};
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (v == null || v === false) continue; if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k === "class") e.className = v; else e.setAttribute(k, v === true ? "" : v); } for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : String(k)); return e; };
+const pad = (n) => String(n).padStart(2, "0");
+const hm = (t = Date.now()) => { const d = new Date(t); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const W = window.MNW = { CFG };
+
+/* ================= IndexedDB ================= */
+let idbp = null;
+function idb() {
+  if (idbp) return idbp;
+  idbp = new Promise((ok, no) => {
+    try {
+      const r = indexedDB.open("mn-web", 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore("docs", { keyPath: "path" }); d.createObjectStore("rsess", { keyPath: "id" }); d.createObjectStore("rchunk", { autoIncrement: true }).createIndex("sid", "sid"); };
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error("blocked"));
+    } catch (e) { no(e); }
+  });
+  return idbp;
+}
+async function itx(stores, mode, fn) { const d = await idb(); return new Promise((ok, no) => { const t = d.transaction(stores, mode); let out; t.oncomplete = () => ok(out && "result" in out ? out.result : out); t.onerror = () => no(t.error); t.onabort = () => no(t.error); out = fn(t); }); }
+
+/* ================= 로컬 문서 저장소 ================= */
+const cache = new Map(); // path -> {path, data, ts, del}
+const subs = new Map();  // coll -> Set(listener)
+const collOf = (path) => path.split("/").slice(0, -1).join("/");
+const idOf = (path) => path.split("/").pop();
+const keyOf = (path) => { const c = collOf(path), top = c.split("/")[0]; return c.replace(/\//g, "~") + (BIG.has(top) ? "__" + idOf(path) : ""); };
+const clone = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+const newId = () => { const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"; let s = ""; const r = crypto.getRandomValues(new Uint8Array(20)); for (const x of r) s += a[x % 62]; return s; };
+async function loadLocal() {
+  const all = await itx(["docs"], "readonly", (t) => t.objectStore("docs").getAll());
+  for (const r of all || []) cache.set(r.path, r);
+}
+function live(path) { const r = cache.get(path); return r && !r.del ? r.data : null; }
+function put(path, data, opt = {}) {
+  const prev = cache.get(path);
+  const ts = opt.ts || Math.max(Date.now(), prev ? prev.ts + 1 : 0);
+  const rec = { path, data: data == null ? null : clone(data), ts, del: data == null };
+  cache.set(path, rec);
+  itx(["docs"], "readwrite", (t) => t.objectStore("docs").put(rec)).catch((e) => console.warn("idb put", e));
+  if (!opt.remote) SYNC.dirty(keyOf(path));
+  notify(collOf(path));
+}
+const pend = new Set(); let pendT = 0;
+function notify(coll) {
+  pend.add(coll);
+  if (pendT) return;
+  pendT = setTimeout(() => { pendT = 0; const cs = [...pend]; pend.clear(); for (const c of cs) for (const l of subs.get(c) || []) l.fire(); }, 0);
+}
+function queryDocs(coll, order) {
+  const out = [];
+  for (const [p, r] of cache) if (!r.del && collOf(p) === coll) out.push({ id: idOf(p), _d: r.data });
+  if (order) { const [f, dir] = order; out.sort((a, b) => { const x = a._d[f] ?? 0, y = b._d[f] ?? 0; return (x < y ? -1 : x > y ? 1 : 0) * (dir === "desc" ? -1 : 1); }); }
+  return out.map((d) => ({ id: d.id, exists: true, data: () => clone(d._d), ref: docRef(coll + "/" + d.id) }));
+}
+function docRef(path) {
+  return {
+    id: idOf(path), path,
+    async get() { const d = live(path); return { id: idOf(path), exists: !!d, data: () => d ? clone(d) : undefined }; },
+    async set(d, o) { const prev = live(path); put(path, o && o.merge && prev ? { ...prev, ...d } : { ...d }); },
+    async update(p) { const prev = live(path); if (!prev) { const e = new Error("문서가 없습니다"); e.code = "not_found"; throw e; } put(path, { ...prev, ...p }); },
+    async delete() { if (cache.has(path)) put(path, null); },
+    onSnapshot(cb) { const l = { fire: () => { const d = live(path); cb({ id: idOf(path), exists: !!d, data: () => clone(d) }); } }; const c = collOf(path); if (!subs.has(c)) subs.set(c, new Set()); subs.get(c).add(l); setTimeout(l.fire, 0); return () => subs.get(c).delete(l); },
+  };
+}
+function query(coll, order, lim) {
+  const q = {
+    orderBy: (f, dir = "asc") => query(coll, [f, dir], lim),
+    limit: (n) => query(coll, order, n),
+    where: () => q, // 앱은 where를 쓰지 않음
+    async get() { const docs = queryDocs(coll, order).slice(0, lim || undefined); return { docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false } }; },
+    onSnapshot(cb) {
+      const l = { fire: () => { const docs = queryDocs(coll, order).slice(0, lim || undefined); try { cb({ docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false }, docChanges: () => [] }); } catch (e) { console.error(e); } } };
+      if (!subs.has(coll)) subs.set(coll, new Set()); subs.get(coll).add(l); setTimeout(l.fire, 0);
+      return () => subs.get(coll).delete(l);
+    },
+  };
+  return q;
+}
+const DB = {
+  doc: (path) => docRef(path),
+  collection: (coll) => Object.assign(query(coll), {
+    doc: (id) => docRef(coll + "/" + (id || newId())),
+    async add(d) { const id = newId(); put(coll + "/" + id, { ...d }); return docRef(coll + "/" + id); },
+  }),
+};
+
+/* ================= 구글 로그인 ================= */
+const AUTH = { tc: null, tok: LS.get("mnw.tok") || "", exp: +(LS.get("mnw.exp") || 0), prof: LS.json("mnw.prof", null), loading: null, waiters: [] };
+function script(src) { return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.async = true; s.onload = ok; s.onerror = () => no(new Error("구글 연결 파일을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.")); document.head.append(s); }); }
+function gisLoad() {
+  if (AUTH.loading) return AUTH.loading;
+  AUTH.loading = (window.google && google.accounts && google.accounts.oauth2 ? Promise.resolve() : script("https://accounts.google.com/gsi/client")).then(() => {
+    AUTH.tc = google.accounts.oauth2.initTokenClient({ client_id: CFG.clientId, scope: SCOPE, callback: (r) => authDone(r), error_callback: (e) => authFail(e) });
+  }).catch((e) => { AUTH.loading = null; throw e; });
+  return AUTH.loading;
+}
+function authDone(r) {
+  const ws = AUTH.waiters.splice(0);
+  if (r && r.access_token) {
+    AUTH.tok = r.access_token; AUTH.exp = Date.now() + (+r.expires_in || 3600) * 1000;
+    LS.set("mnw.tok", AUTH.tok); LS.set("mnw.exp", String(AUTH.exp));
+    let okScope = true; try { okScope = google.accounts.oauth2.hasGrantedAllScopes(r, "https://www.googleapis.com/auth/drive.file"); } catch {}
+    if (!okScope) { ws.forEach((w) => w.no(Object.assign(new Error("구글 드라이브 권한에 체크하지 않아 저장할 수 없습니다. 다시 로그인하면서 드라이브 항목을 체크해 주세요."), { code: "scope" }))); return; }
+    ws.forEach((w) => w.ok(AUTH.tok));
+  } else ws.forEach((w) => w.no(Object.assign(new Error((r && (r.error_description || r.error)) || "로그인이 취소됐습니다."), { code: r && r.error })));
+}
+function authFail(e) {
+  const t = e && e.type;
+  const msg = t === "popup_closed" ? "로그인 창이 닫혔습니다." : t === "popup_failed_to_open" ? "팝업이 막혔습니다. 주소창 오른쪽에서 팝업을 허용해 주세요." : (t || "로그인하지 못했습니다.");
+  AUTH.waiters.splice(0).forEach((w) => w.no(Object.assign(new Error(msg), { code: t || "auth" })));
+}
+const tokValid = () => AUTH.tok && Date.now() < AUTH.exp - 90000;
+// interactive=true: 사용자가 누른 직후(팝업 허용). false: 조용히 시도
+// 버튼 클릭 안에서 바로 팝업을 열도록 동기적으로 요청한다 (사파리 팝업 차단 대비)
+function getToken(interactive) {
+  if (tokValid()) return Promise.resolve(AUTH.tok);
+  const go = () => new Promise((ok, no) => {
+    AUTH.waiters.push({ ok, no });
+    const hint = AUTH.prof && AUTH.prof.email;
+    try { AUTH.tc.requestAccessToken({ prompt: interactive && !LS.get("mnw.consented") ? "consent" : "", login_hint: hint || undefined, hint: hint || undefined }); }
+    catch (e) { authFail({ type: e && e.message }); }
+    if (!interactive) setTimeout(() => { const i = AUTH.waiters.findIndex((w) => w.ok === ok); if (i >= 0) { AUTH.waiters.splice(i, 1); no(Object.assign(new Error("드라이브 연결이 필요합니다"), { code: "need_click" })); } }, 15000);
+  });
+  return AUTH.tc ? go() : gisLoad().then(go);
+}
+async function fetchProfile(tok) {
+  const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: "Bearer " + tok } });
+  if (!r.ok) throw new Error("계정 정보를 읽지 못했습니다 (" + r.status + ")");
+  const j = await r.json();
+  return { sub: j.sub, email: j.email || "", name: j.name || j.email || "", picture: j.picture || "" };
+}
+W.signOut = async function signOut() {
+  if (SYNC.pendingCount() && !confirm("드라이브에 아직 올리지 못한 변경이 있습니다. 그래도 로그아웃할까요? (이 기기의 사본은 지워집니다)")) return;
+  if (!SYNC.pendingCount() && !confirm("로그아웃하면 이 기기에 있는 회의록 사본을 지웁니다. 드라이브의 원본은 그대로 남습니다. 로그아웃할까요?")) return;
+  try { if (AUTH.tok && window.google) google.accounts.oauth2.revoke(AUTH.tok, () => {}); } catch {}
+  await wipeLocal();
+  ["mnw.tok", "mnw.exp", "mnw.prof", "mnw.folder", "mnw.files", "mnw.dirty", "mnw.consented"].forEach((k) => LS.set(k, null));
+  location.reload();
+};
+async function wipeLocal() { cache.clear(); try { await itx(["docs"], "readwrite", (t) => t.objectStore("docs").clear()); } catch {} }
+
+/* ================= 드라이브 동기화 ================= */
+const SYNC = (() => {
+  const st = { folder: LS.get("mnw.folder") || "", files: LS.json("mnw.files", {}), dirty: new Set(LS.json("mnw.dirty", [])), busy: false, t: 0, state: "idle", at: +(LS.get("mnw.syncAt") || 0), err: "", again: false };
+  const saveMeta = () => { LS.set("mnw.files", JSON.stringify(st.files)); LS.set("mnw.dirty", JSON.stringify([...st.dirty])); };
+  const setState = (s, err = "") => { st.state = s; st.err = err; UI.sync(); };
+  async function api(url, opt = {}, interactive = false) {
+    const tok = await getToken(interactive);
+    const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: "Bearer " + tok } });
+    if (r.status === 401) { AUTH.tok = ""; LS.set("mnw.tok", null); const e = new Error("로그인이 만료됐습니다"); e.code = "need_click"; throw e; }
+    return r;
+  }
+  const DRV = "https://www.googleapis.com/drive/v3/files";
+  async function ensureFolder() {
+    if (st.folder) return st.folder;
+    const q = encodeURIComponent(`name='${CFG.dataFolder.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    const r = await api(`${DRV}?q=${q}&fields=files(id,name,createdTime)&orderBy=createdTime&spaces=drive`);
+    const j = await r.json();
+    if (j.files && j.files.length) st.folder = j.files[0].id;
+    else {
+      const c = await api(DRV + "?fields=id", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: CFG.dataFolder, mimeType: "application/vnd.google-apps.folder" }) });
+      if (!c.ok) throw new Error("드라이브에 폴더를 만들지 못했습니다 (" + c.status + ")");
+      st.folder = (await c.json()).id;
+    }
+    LS.set("mnw.folder", st.folder);
+    return st.folder;
+  }
+  async function listFiles(folder) {
+    const out = []; let page = "";
+    do {
+      const q = encodeURIComponent(`'${folder}' in parents and trashed=false`);
+      const r = await api(`${DRV}?q=${q}&fields=nextPageToken,files(id,name,modifiedTime)&pageSize=1000${page ? "&pageToken=" + page : ""}`);
+      if (r.status === 404) { st.folder = ""; LS.set("mnw.folder", null); throw new Error("folder_gone"); }
+      if (!r.ok) throw new Error("목록을 읽지 못했습니다 (" + r.status + ")");
+      const j = await r.json(); out.push(...(j.files || [])); page = j.nextPageToken || "";
+    } while (page);
+    return out;
+  }
+  async function download(id) { const r = await api(`${DRV}/${id}?alt=media`); if (!r.ok) throw new Error("내려받지 못했습니다 (" + r.status + ")"); return r.json(); }
+  function merge(key, j) {
+    const docs = (j && j.docs) || {}; const seen = new Set();
+    for (const [p, rd] of Object.entries(docs)) {
+      seen.add(p);
+      const loc = cache.get(p);
+      if (!loc || rd.ts > loc.ts) put(p, rd.del ? null : rd.data, { ts: rd.ts, remote: true });
+      else if (loc.ts > rd.ts) st.dirty.add(key);
+    }
+    for (const [p] of cache) if (keyOf(p) === key && !seen.has(p)) st.dirty.add(key);
+  }
+  function content(key) {
+    const docs = {};
+    for (const [p, r] of cache) if (keyOf(p) === key) docs[p] = { data: r.data, ts: r.ts, del: r.del || undefined };
+    return JSON.stringify({ v: 1, key, at: Date.now(), docs });
+  }
+  async function upload(key, folder) {
+    const meta = st.files[key];
+    const body = content(key), b = "mnw" + Math.random().toString(36).slice(2);
+    const md = meta ? {} : { name: key + ".json", parents: [folder], mimeType: "application/json" };
+    const multi = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(md)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+    const url = meta ? `https://www.googleapis.com/upload/drive/v3/files/${meta.id}?uploadType=multipart&fields=id,modifiedTime` : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime`;
+    const r = await api(url, { method: meta ? "PATCH" : "POST", headers: { "Content-Type": "multipart/related; boundary=" + b }, body: multi });
+    if (r.status === 404 && meta) { delete st.files[key]; return upload(key, folder); }
+    if (!r.ok) throw new Error("올리지 못했습니다 (" + r.status + ")");
+    const j = await r.json(); st.files[key] = { id: j.id, mod: j.modifiedTime };
+  }
+  async function run(interactive) {
+    if (st.busy) { st.again = true; return; }
+    if (!navigator.onLine) { setState("offline"); return; }
+    st.busy = true;
+    const first = interactive && !tokValid() ? getToken(true) : null; // 클릭 직후 팝업
+    setState("sync");
+    try {
+      if (first) await first;
+      let folder;
+      try { folder = await (async () => { const f = await ensureFolder(); W.folderId = f; return f; })(); } catch (e) { throw e; }
+      let remote;
+      try { remote = await listFiles(folder); } catch (e) { if (e.message === "folder_gone") { folder = await ensureFolder(); remote = await listFiles(folder); } else throw e; }
+      const byKey = {};
+      for (const f of remote) { if (!/\.json$/.test(f.name)) continue; const k = f.name.slice(0, -5); if (byKey[k] && byKey[k].modifiedTime > f.modifiedTime) continue; byKey[k] = f; }
+      for (const [k, f] of Object.entries(byKey)) {
+        const known = st.files[k];
+        if (!known || known.mod !== f.modifiedTime || known.id !== f.id) { const j = await download(f.id); merge(k, j); st.files[k] = { id: f.id, mod: f.modifiedTime }; }
+      }
+      // 로컬에만 있는 파일 단위 → 올릴 대상
+      const keys = new Set(); for (const [p] of cache) keys.add(keyOf(p));
+      for (const k of keys) if (!byKey[k]) { delete st.files[k]; st.dirty.add(k); }
+      saveMeta();
+      for (const k of [...st.dirty]) { await upload(k, folder); st.dirty.delete(k); saveMeta(); }
+      st.at = Date.now(); LS.set("mnw.syncAt", String(st.at));
+      setState("ok");
+    } catch (e) {
+      console.warn("sync", e);
+      setState(e && e.code === "need_click" ? "need" : navigator.onLine ? "err" : "offline", (e && e.message) || String(e));
+    } finally {
+      st.busy = false; saveMeta();
+      if (st.again) { st.again = false; clearTimeout(st.t); st.t = setTimeout(() => run(false), 1500); }
+    }
+  }
+  return {
+    st,
+    dirty(k) { st.dirty.add(k); saveMeta(); UI.sync(); clearTimeout(st.t); st.t = setTimeout(() => { if (AUTH.prof) run(false); }, 3000); },
+    run, pendingCount: () => st.dirty.size, api, ensureFolder,
+  };
+})();
+W.sync = (i) => SYNC.run(!!i);
+W.SYNC = SYNC;
+
+/* ================= Gemini (sample) ================= */
+const aiOn = () => LS.get("mnw.ai") === "1";
+const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+async function gem(input, opts = {}, json = false) {
+  if (!aiOn()) throw Object.assign(new Error("AI가 꺼져 있습니다"), { code: "not_granted" });
+  const contents = typeof input === "string" ? [{ role: "user", parts: [{ text: input }] }]
+    : (input || []).map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
+  if (opts.images && opts.images.length) { const last = contents[contents.length - 1]; for (const im of opts.images.slice(0, 8)) { try { last.parts.push({ inlineData: { mimeType: im.type || "image/png", data: await b64(im) } }); } catch {} } }
+  const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: opts.modelTier === "complex" ? 16384 : 8192, thinkingConfig: { thinkingBudget: 0 } };
+  if (json) gc.responseMimeType = "application/json";
+  let r;
+  try {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CFG.model}:generateContent`, {
+      method: "POST", signal: opts.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.apiKey },
+      body: JSON.stringify({ contents, generationConfig: gc }),
+    });
+  } catch (e) { if (e && e.name === "AbortError") throw Object.assign(new Error("취소"), { code: "aborted" }); throw Object.assign(new Error("인터넷 연결을 확인해 주세요"), { code: "network" }); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const m = (j.error && j.error.message) || ("HTTP " + r.status);
+    const code = r.status === 429 ? "rate_limited" : (r.status === 403 || r.status === 400 || r.status === 401) ? "not_granted" : "error";
+    UI.note(code === "rate_limited" ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "AI(Gemini)를 쓰지 못했습니다: " + m.slice(0, 120));
+    throw Object.assign(new Error(m), { code });
+  }
+  const c = (j.candidates && j.candidates[0]) || {};
+  const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("");
+  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: CFG.model };
+  try { opts.onText && opts.onText({ text, delta: text }); } catch {}
+  return out;
+}
+function parseJSON(t) {
+  let s = String(t || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  try { return JSON.parse(s); } catch {}
+  const i = Math.min(...["{", "["].map((c) => { const k = s.indexOf(c); return k < 0 ? 1e9 : k; })), j = Math.max(s.lastIndexOf("}"), s.lastIndexOf("]"));
+  if (i < 1e9 && j > i) { try { return JSON.parse(s.slice(i, j + 1)); } catch {} }
+  throw Object.assign(new Error("AI 답을 읽지 못했습니다"), { code: "parse" });
+}
+const sample = (input, opts) => gem(input, opts, false);
+sample.json = async (input, opts) => parseJSON((await gem(input, opts, true)).text);
+sample.limits = async () => ({ images: true });
+
+/* ================= 녹음 (MediaRecorder) + 자막 (Web Speech) ================= */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const bk = {
+  sess: (o) => itx(["rsess"], "readwrite", (t) => t.objectStore("rsess").put(o)).catch(() => {}),
+  chunk: (sid, data) => itx(["rchunk"], "readwrite", (t) => t.objectStore("rchunk").add({ sid, data })).catch(() => {}),
+  drop: (sid) => itx(["rsess", "rchunk"], "readwrite", (t) => { t.objectStore("rsess").delete(sid); t.objectStore("rchunk").index("sid").openCursor(IDBKeyRange.only(sid)).onsuccess = (e) => { const c = e.target.result; if (c) { c.delete(); c.continue(); } }; }).catch(() => {}),
+  all: () => itx(["rsess"], "readonly", (t) => t.objectStore("rsess").getAll()).then((r) => r || []).catch(() => []),
+  chunks: (sid) => itx(["rchunk"], "readonly", (t) => t.objectStore("rchunk").index("sid").getAll(IDBKeyRange.only(sid))).then((r) => (r || []).map((x) => x.data)).catch(() => []),
+};
+const REC = { st: "idle", rec: null, stream: null, ac: null, lock: null, chunks: [], mime: "", ext: "m4a", sid: "", meta: null, t0: 0 };
+function pickMime() {
+  if (!window.MediaRecorder) return "";
+  for (const m of ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} }
+  return "";
+}
+async function wake() { try { if ("wakeLock" in navigator && !REC.lock && REC.st === "rec") { REC.lock = await navigator.wakeLock.request("screen"); REC.lock.addEventListener("release", () => { REC.lock = null; }); } } catch {} }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && REC.st === "rec") wake(); });
+const safeName = (s) => String(s || "회의").replace(/[\\/:*?"<>|\n\r\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "회의";
+const recName = (s) => `${s.d}${s.tm ? " " + s.tm.replace(":", "") : ""} ${safeName(s.title)}.${s.ext}`;
+// 반드시 클릭 직후 동기적으로 호출 (아이패드: 사용자 동작 안에서 오디오 시작)
+function recStart(meta, onLost) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return Promise.reject(Object.assign(new Error("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬·엣지를 써 주세요."), { code: "unsupported" }));
+  if (REC.st !== "idle") return Promise.reject(Object.assign(new Error("이미 녹음 중입니다"), { code: "busy" }));
+  REC.st = "starting";
+  try { REC.ac = new (window.AudioContext || window.webkitAudioContext)(); REC.ac.resume && REC.ac.resume(); } catch { REC.ac = null; }
+  const gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } })
+    .catch((e1) => { if (e1 && (e1.name === "NotAllowedError" || e1.name === "SecurityError")) throw e1; return navigator.mediaDevices.getUserMedia({ audio: true }); });
+  return gum.then((stream) => {
+    REC.stream = stream;
+    REC.mime = pickMime();
+    try { REC.rec = new MediaRecorder(stream, REC.mime ? { mimeType: REC.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); } catch { REC.rec = new MediaRecorder(stream); }
+    REC.mime = REC.rec.mimeType || REC.mime || "audio/mp4"; REC.ext = /webm/.test(REC.mime) ? "webm" : "m4a";
+    REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now();
+    REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
+    bk.sess(REC.meta);
+    REC.rec.ondataavailable = (e) => { if (e.data && e.data.size) { REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = Date.now() - REC.t0; bk.sess(REC.meta); } };
+    stream.getAudioTracks().forEach((t) => t.addEventListener("ended", () => { if (REC.st === "rec") { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); } }));
+    REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec();
+    return true;
+  }).catch((e) => {
+    try { REC.ac && REC.ac.close(); } catch {} REC.ac = null; REC.st = "idle";
+    const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+    throw Object.assign(new Error(denied ? "마이크 사용이 막혀 있습니다. 아이패드: 주소창 ‘aA’ → 웹 사이트 설정 → 마이크 허용. 노트북: 주소창 왼쪽 아이콘에서 마이크 허용." : "마이크를 열지 못했습니다 (" + ((e && e.name) || "") + ")"), { code: denied ? "not_granted" : "error" });
+  });
+}
+function recStop() {
+  return new Promise((ok) => {
+    if (REC.st !== "rec" || !REC.rec) { ok(null); return; }
+    REC.st = "stopping";
+    REC.rec.onstop = () => {
+      try { REC.stream.getTracks().forEach((t) => t.stop()); } catch {}
+      try { REC.ac && REC.ac.close(); } catch {} REC.ac = null;
+      try { REC.lock && REC.lock.release(); } catch {} REC.lock = null;
+      const s = { ...REC.meta, dur: Date.now() - REC.t0, done: true };
+      bk.sess(s);
+      const blob = new Blob(REC.chunks, { type: REC.mime.split(";")[0] });
+      REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; UI.rec();
+      W.lastBlob = blob;
+      upAudio(s, blob);
+      ok(blob);
+    };
+    try { REC.rec.stop(); } catch { REC.rec.onstop(); }
+  });
+}
+W.recState = () => REC.st;
+
+/* 녹음 파일 → 드라이브 */
+const recFolder = () => LS.json("mnw.recFolder", null);
+let pickerP = null;
+function pickerLoad() { if (pickerP) return pickerP; pickerP = (window.google && google.picker ? Promise.resolve() : script("https://apis.google.com/js/api.js").then(() => new Promise((ok) => gapi.load("picker", ok)))).catch((e) => { pickerP = null; throw e; }); return pickerP; }
+async function pickRecFolder(tok) {
+  await pickerLoad();
+  return new Promise((ok, no) => {
+    const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes("application/vnd.google-apps.folder").setParent("root");
+    new google.picker.PickerBuilder().setTitle("녹음 파일을 넣을 폴더 (개인 PC가 대본을 만드는 ‘회의녹음’ 폴더)").addView(view).setOAuthToken(tok).setDeveloperKey(CFG.apiKey).setAppId(CFG.appId).setLocale("ko")
+      .setCallback((d) => {
+        if (d.action === google.picker.Action.PICKED) { const f = d.docs[0]; const v = { id: f.id, name: f.name }; LS.set("mnw.recFolder", JSON.stringify(v)); ok(v); }
+        else if (d.action === google.picker.Action.CANCEL) no(Object.assign(new Error("cancel"), { code: "cancel" }));
+      }).build().setVisible(true);
+  });
+}
+W.pickRecFolder = async () => { try { const tok = await getToken(true); const f = await pickRecFolder(tok); UI.note(`녹음은 이제 ‘${f.name}’ 폴더에 올립니다`); UI.menuRefresh(); } catch (e) { if (e.code !== "cancel") UI.note(e.message); } };
+async function ensureRecFolder(tok) {
+  let f = recFolder(); if (f) return f;
+  try { return await pickRecFolder(tok); } catch (e) { if (e.code !== "cancel") console.warn(e); }
+  // 고르지 않으면 내 드라이브에 MEETING_INBOX 폴더를 만든다
+  const q = encodeURIComponent(`name='${CFG.recFolder}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const r = await SYNC.api(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+  const j = await r.json();
+  if (j.files && j.files.length) f = { id: j.files[0].id, name: j.files[0].name };
+  else { const c = await SYNC.api("https://www.googleapis.com/drive/v3/files?fields=id,name", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: CFG.recFolder, mimeType: "application/vnd.google-apps.folder" }) }); const cj = await c.json(); f = { id: cj.id, name: cj.name }; }
+  LS.set("mnw.recFolder", JSON.stringify(f)); return f;
+}
+const UP = { busy: false };
+async function upAudio(s, blob, interactive) {
+  const name = recName(s), mime = blob.type || (s.ext === "m4a" ? "audio/mp4" : "audio/webm");
+  UP.busy = true; UI.up(0, name);
+  try {
+    const tok = await getToken(!!interactive);
+    let folder = await ensureRecFolder(tok);
+    const go = async () => {
+      const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name", { method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime }, body: JSON.stringify({ name, parents: [folder.id] }) });
+      if (r.status === 404 || r.status === 403) { const e = new Error("folder"); e.code = "folder"; throw e; }
+      if (r.status === 401) { AUTH.tok = ""; throw Object.assign(new Error("로그인이 만료됐습니다"), { code: "need_click" }); }
+      if (!r.ok) throw new Error("업로드 준비 실패 (" + r.status + ")");
+      const loc = r.headers.get("Location");
+      return new Promise((ok, no) => {
+        const x = new XMLHttpRequest(); x.open("PUT", loc); x.setRequestHeader("Content-Type", mime);
+        x.upload.onprogress = (e) => { if (e.lengthComputable) UI.up(e.loaded / e.total, name); };
+        x.onload = () => (x.status >= 200 && x.status < 300 ? ok(JSON.parse(x.responseText || "{}")) : no(new Error("업로드 실패 (" + x.status + ")")));
+        x.onerror = () => no(new Error("인터넷 연결을 확인해 주세요"));
+        x.send(blob);
+      });
+    };
+    let res;
+    try { res = await go(); } catch (e) { if (e.code !== "folder") throw e; LS.set("mnw.recFolder", null); folder = await ensureRecFolder(tok); res = await go(); }
+    bk.drop(s.id);
+    if (s.mid && live("meetings/" + s.mid)) { try { await DB.doc("meetings/" + s.mid).update({ audioName: name, audioId: res.id || "", audioAt: Date.now(), updatedAt: Date.now() }); } catch {} }
+    UI.upDone(`녹음 파일을 드라이브 ‘${folder.name}’에 올렸습니다 · ${name}`);
+    W.lastUpload = { name, folder: folder.name, id: res.id };
+  } catch (e) {
+    console.warn("upload", e);
+    UI.upFail(s, blob, (e && e.message) || String(e));
+  } finally { UP.busy = false; }
+}
+function saveFile(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
+async function checkLeftovers() {
+  const list = (await bk.all()).filter((s) => s.id !== REC.sid);
+  for (const s of list.sort((a, b) => b.started - a.started)) {
+    const parts = await bk.chunks(s.id);
+    if (!parts.length) { bk.drop(s.id); continue; }
+    const blob = new Blob(parts, { type: (s.mime || "audio/mp4").split(";")[0] });
+    UI.upFail(s, blob, `올리지 못한 녹음이 있습니다 (${s.d} ${s.title}, 약 ${Math.max(1, Math.round((s.dur || 0) / 60000))}분)`, true);
+    break;
+  }
+}
+
+/* 자막 + 녹음을 묶은 받아쓰기 */
+const DICT = (() => {
+  const L = { p: new Set(), f: new Set(), s: new Set() };
+  const st = { want: false, r: null, fails: 0, lastStart: 0, cap: !!SR, stopping: null };
+  const emit = (set, v) => { for (const fn of set) { try { fn(v); } catch (e) { console.error(e); } } };
+  function srStart() {
+    if (!SR || !st.cap || !st.want) return;
+    let r; try { r = new SR(); } catch { st.cap = false; return; }
+    st.r = r; r.lang = "ko-KR"; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+    r.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = (e.results[i][0] && e.results[i][0].transcript || "").trim();
+        if (e.results[i].isFinal) { if (t) emit(L.f, { text: t }); } else interim += t + " ";
+      }
+      st.fails = 0; emit(L.p, { text: interim.trim() });
+    };
+    r.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") { st.cap = false; if (REC.st === "rec") UI.note("이 브라우저에서는 자막을 켤 수 없어 녹음만 합니다", 5000); }
+      else if (e.error === "audio-capture") { st.cap = false; UI.note("자막이 마이크를 쓰지 못해 녹음만 합니다", 5000); }
+    };
+    r.onend = () => {
+      if (st.r !== r) return; st.r = null;
+      if (!st.want || !st.cap) return;
+      if (Date.now() - st.lastStart < 1500) st.fails++; else st.fails = 0;
+      if (st.fails > 6) { st.cap = false; UI.note("자막이 자꾸 끊겨 자막을 껐습니다. 녹음은 계속됩니다", 6000); return; }
+      setTimeout(() => { if (st.want && !st.r && !document.hidden) { st.lastStart = Date.now(); try { srStart(); } catch {} } }, document.hidden ? 0 : 250);
+    };
+    st.lastStart = Date.now();
+    try { r.start(); } catch { st.r = null; }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && st.want && !st.r) srStart(); });
+  return {
+    onPartial(fn) { L.p.add(fn); return () => L.p.delete(fn); },
+    onFinal(fn) { L.f.add(fn); return () => L.f.delete(fn); },
+    onState(fn) { L.s.add(fn); return () => L.s.delete(fn); },
+    start() {
+      if (st.want) return Promise.resolve();
+      const meta = window.MN_META || { title: "회의", date: new Date().toISOString().slice(0, 10), time: "" };
+      st.want = true; st.cap = !!SR; st.fails = 0;
+      // 녹음과 자막을 같은 클릭 안에서 시작
+      const recP = recStart(meta, () => { if (st.want) { st.want = false; try { st.r && st.r.stop(); } catch {} recStop(); emit(L.s, { state: "idle", reason: "mic_lost" }); } });
+      if (SR) srStart();
+      return recP.then(() => {
+        emit(L.s, { state: "listening" });
+        if (REC.stream && isIOS) REC.stream.getAudioTracks().forEach((t) => t.addEventListener("mute", () => { if (st.want && st.cap && REC.st === "rec") { st.cap = false; try { st.r && st.r.abort(); } catch {} UI.note("이 기기에서는 자막과 녹음을 같이 쓸 수 없어 자막을 껐습니다. 녹음은 계속됩니다", 7000); } }));
+        if (!SR) UI.note("이 브라우저는 자막을 지원하지 않아 녹음만 합니다", 4500);
+      }, (e) => {
+        // 녹음이 안 되면 자막도 끈다 (녹음이 이 기능의 핵심)
+        st.want = false; try { st.r && st.r.abort(); } catch {} st.r = null;
+        UI.note(e.message, 8000);
+        throw e;
+      });
+    },
+    async stop() {
+      if (!st.want) return;
+      st.want = false;
+      const r = st.r; st.r = null;
+      if (r) { await new Promise((ok) => { const t = setTimeout(ok, 1500); r.onend = () => { clearTimeout(t); ok(); }; try { r.stop(); } catch { ok(); } }); }
+      await recStop();
+      emit(L.s, { state: "idle", reason: "stopped" });
+    },
+  };
+})();
+
+/* ================= 내려받기 ================= */
+const DL = { async save({ filename, data }) { const blob = data instanceof Blob ? data : new Blob([data], { type: "application/octet-stream" }); saveFile(blob, filename || "download"); return true; } };
+
+/* ================= 사용자 ================= */
+const USER = {
+  async id() { return AUTH.prof ? "g_" + AUTH.prof.sub : null; },
+  async me() { const p = AUTH.prof || {}; return { id: p.sub ? "g_" + p.sub : "", name: p.name || "", email: p.email || "", avatar: p.picture || "" }; },
+  async profiles(ids) { const out = {}; const me = AUTH.prof ? "g_" + AUTH.prof.sub : ""; for (const id of ids || []) out[id] = { id, name: id === me ? (AUTH.prof.name || "") : "" }; return out; },
+  async isOwner() { return true; }, async canEdit() { return true; }, async can() { return true; },
+  async search() { return []; },
+};
+
+/* ================= 가져오기 / 내보내기 ================= */
+W.importData = async function importData(json) {
+  const src = json && json.collections && typeof json.collections === "object" ? json.collections : json;
+  if (!src || typeof src !== "object") throw new Error("형식이 맞지 않습니다");
+  let n = 0, skip = 0;
+  for (const [coll, v] of Object.entries(src)) {
+    if (!/^[\w~\-/]+$/.test(coll) || coll === "v" || coll === "exportedAt") continue;
+    const items = Array.isArray(v) ? v : (v && typeof v === "object" ? Object.entries(v).map(([id, d]) => ({ id, ...(d || {}) })) : []);
+    for (const it of items) {
+      if (!it || typeof it !== "object") continue;
+      const id = String(it.id || it._id || "").replace(/[\/]/g, "") || newId();
+      const data = { ...it }; delete data.id; delete data._id;
+      const path = coll.replace(/\/+$/, "") + "/" + id;
+      if (path.split("/").length % 2) continue; // 문서 경로는 짝수 칸
+      const loc = live(path);
+      const t = (o) => (o && (o.updatedAt || o.createdAt)) || 0;
+      if (loc && t(loc) >= t(data)) { skip++; continue; }
+      put(path, data); n++;
+    }
+  }
+  return { added: n, skipped: skip };
+};
+W.exportData = function exportData() {
+  const out = { v: 1, exportedAt: new Date().toISOString() };
+  for (const [p, r] of cache) { if (r.del) continue; const c = collOf(p); (out[c] = out[c] || []).push({ id: idOf(p), ...r.data }); }
+  return out;
+};
+
+/* ================= 화면 (로그인·계정 메뉴·알림) ================= */
+const UI = (() => {
+  let bar = null, barT = 0, chip = null, menu = null, upEl = null, recEl = null;
+  function ensureBar() { if (!bar) { bar = el("div", { class: "mnw-bar", role: "status", "aria-live": "polite", hidden: true }); document.body.append(bar); } return bar; }
+  function note(msg, ms = 4000) { const b = ensureBar(); b.replaceChildren(el("span", {}, msg)); b.hidden = false; clearTimeout(barT); barT = setTimeout(() => { b.hidden = true; }, ms); }
+  function syncText() {
+    const s = SYNC.st;
+    if (!AUTH.prof) return ["off", "로그인 필요"];
+    if (s.state === "sync") return ["busy", "드라이브와 맞추는 중…"];
+    if (s.state === "need") return ["warn", "드라이브 연결하기"];
+    if (s.state === "offline") return ["warn", "오프라인 · 이 기기에 저장됨"];
+    if (s.state === "err") return ["warn", "드라이브 저장 실패 · 다시 시도"];
+    if (s.dirty.size) return ["busy", "저장 대기 중"];
+    return ["ok", s.at ? "드라이브에 저장됨 · " + hm(s.at) : "드라이브 연결됨"];
+  }
+  function sync() {
+    if (!chip) return;
+    const [c, t] = syncText();
+    chip.className = "mnw-chip " + c; chip.lastChild.textContent = t;
+    chip.title = SYNC.st.err || "누르면 지금 드라이브와 맞춥니다";
+    if (menu && !menu.hidden) menuRefresh();
+  }
+  function rec() { if (recEl) recEl.hidden = REC.st !== "rec"; }
+  function up(p, name) {
+    if (!upEl) { upEl = el("div", { class: "mnw-up" }); document.body.append(upEl); }
+    upEl.hidden = false; upEl.className = "mnw-up";
+    upEl.replaceChildren(el("div", { class: "t" }, `녹음 파일 올리는 중 · ${Math.round(p * 100)}%`), el("div", { class: "bar" }, el("i", { style: `width:${Math.round(p * 100)}%` })));
+  }
+  function upDone(msg) { if (!upEl) return; upEl.className = "mnw-up done"; upEl.replaceChildren(el("div", { class: "t" }, msg), el("button", { type: "button", class: "x", "aria-label": "닫기", onclick: () => { upEl.hidden = true; } }, "×")); setTimeout(() => { if (upEl.classList.contains("done")) upEl.hidden = true; }, 9000); }
+  function upFail(s, blob, msg, leftover) {
+    if (!upEl) { upEl = el("div", { class: "mnw-up" }); document.body.append(upEl); }
+    upEl.hidden = false; upEl.className = "mnw-up fail";
+    upEl.replaceChildren(
+      el("div", { class: "t" }, leftover ? msg : "녹음 파일을 올리지 못했습니다: " + msg + " (이 기기에 보관 중)"),
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "b pri", onclick: () => upAudio(s, blob, true) }, "드라이브에 올리기"),
+        el("button", { type: "button", class: "b", onclick: () => saveFile(blob, recName(s)) }, "파일로 저장"),
+        leftover ? el("button", { type: "button", class: "b danger", onclick: () => { if (confirm("이 녹음을 지울까요? 되돌릴 수 없습니다.")) { bk.drop(s.id); upEl.hidden = true; } } }, "지우기") : null));
+  }
+  function menuRefresh() {
+    if (!menu) return;
+    const p = AUTH.prof || {}, rf = recFolder(), [c, t] = syncText();
+    menu.replaceChildren(
+      el("div", { class: "who" }, el("b", {}, p.name || "로그인 안 됨"), el("span", {}, p.email || "")),
+      el("button", { type: "button", class: "it", onclick: () => SYNC.run(true) }, el("span", {}, "지금 드라이브와 맞추기"), el("small", { class: c }, t)),
+      el("button", { type: "button", class: "it", onclick: () => W.pickRecFolder() }, el("span", {}, "녹음 저장 폴더"), el("small", {}, rf ? rf.name : "처음 녹음할 때 고릅니다")),
+      el("label", { class: "it sw" }, el("span", {}, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")),
+        el("input", { type: "checkbox", role: "switch", checked: aiOn(), onchange: (e) => { LS.set("mnw.ai", e.target.checked ? "1" : null); note(e.target.checked ? "AI를 켰습니다. 새로고침하면 적용됩니다" : "AI를 껐습니다. 새로고침하면 적용됩니다", 3500); setTimeout(() => location.reload(), 1200); } })),
+      el("div", { class: "sep" }),
+      el("button", { type: "button", class: "it", onclick: () => pickImport() }, el("span", {}, "가져오기 (이전 회의록 JSON)")),
+      el("button", { type: "button", class: "it", onclick: () => { const d = new Date(); saveFile(new Blob([JSON.stringify(W.exportData())], { type: "application/json" }), `회의록-백업-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`); } }, el("span", {}, "백업 파일 내려받기")),
+      el("div", { class: "sep" }),
+      el("button", { type: "button", class: "it danger", onclick: () => W.signOut() }, el("span", {}, "로그아웃")));
+  }
+  function pickImport() {
+    const inp = el("input", { type: "file", accept: "application/json,.json", hidden: true });
+    inp.addEventListener("change", async () => {
+      const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+      try { const r = await W.importData(JSON.parse(await f.text())); note(`가져왔습니다: ${r.added}건 추가${r.skipped ? `, ${r.skipped}건은 이미 최신이라 건너뜀` : ""}`, 6000); closeMenu(); }
+      catch (e) { note("가져오지 못했습니다: " + ((e && e.message) || e), 6000); }
+    });
+    document.body.append(inp); inp.click();
+  }
+  function closeMenu() { if (menu) menu.hidden = true; document.removeEventListener("pointerdown", outside, true); }
+  function outside(e) { if (menu && !menu.contains(e.target) && !e.target.closest(".mnw-acct")) closeMenu(); }
+  function openMenu(anchor) {
+    if (!menu) { menu = el("div", { class: "mnw-menu", role: "menu", hidden: true }); document.body.append(menu); }
+    if (!menu.hidden) { closeMenu(); return; }
+    menuRefresh(); menu.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = Math.round(r.bottom + 6) + "px"; menu.style.left = Math.max(8, Math.round(Math.min(r.left, window.innerWidth - 328))) + "px";
+    setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+  }
+  function mount() {
+    const lh = $(".lh"), foot = $(".lfoot");
+    const p = AUTH.prof || {};
+    const acct = el("button", { type: "button", class: "ib mnw-acct", "aria-label": "계정·설정", title: (p.email || "계정") + " · 설정", onclick: (e) => openMenu(e.currentTarget) },
+      p.picture ? el("img", { src: p.picture, alt: "", referrerpolicy: "no-referrer" }) : el("span", {}, (p.name || p.email || "?").slice(0, 1)));
+    if (lh) lh.insertBefore(acct, $("#homeBtn"));
+    chip = el("button", { type: "button", class: "mnw-chip", onclick: () => SYNC.run(true) }, el("i"), el("span", {}, ""));
+    if (foot) foot.before(el("div", { class: "mnw-syncrow" }, chip));
+    recEl = el("div", { class: "mnw-recdot", hidden: true, title: "녹음 중" }, el("i"), "녹음 중");
+    document.body.append(recEl);
+    // 접힌 목록: 왼쪽 가장자리·버튼으로 잠깐 열기, 핀으로 고정
+    const app = $("#app");
+    const tog = el("button", { type: "button", class: "mnw-side", "aria-label": "목록 보기", title: "목록 보기 (길게 누르면 고정)" });
+    tog.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.8"/></svg>';
+    let pressT = 0, longed = false;
+    tog.addEventListener("pointerdown", () => { longed = false; pressT = setTimeout(() => { longed = true; pinList(true); }, 600); });
+    tog.addEventListener("pointerup", () => clearTimeout(pressT));
+    tog.addEventListener("click", () => { if (longed) return; app.classList.toggle("list-peek"); });
+    const edge = el("div", { class: "mnw-edge", "aria-hidden": "true" });
+    edge.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") app.classList.add("list-peek"); });
+    const list = $(".col-list");
+    if (list) list.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && app.classList.contains("list-off")) app.classList.remove("list-peek"); });
+    document.addEventListener("pointerdown", (e) => { if (app.classList.contains("list-peek") && !e.target.closest(".col-list") && !e.target.closest(".mnw-side")) app.classList.remove("list-peek"); }, true);
+    const pin = el("button", { type: "button", class: "ib mnw-pin", "aria-label": "목록 고정", title: "목록을 항상 펼쳐 두기" });
+    pin.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24"><path d="M15 4.5l4.5 4.5-3 1-3.5 3.5.5 4-1.5 1.5-3.5-3.5L5 19l-.5-.5 3.5-3.5L4.5 11.5 6 10l4 .5L13.5 7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+    pin.addEventListener("click", () => pinList(!(LS.get("mn.listPin") === "1")));
+    if (lh) lh.insertBefore(pin, acct);
+    function pinList(on) { LS.set("mn.listPin", on ? "1" : null); pin.classList.toggle("on", on); app.classList.toggle("list-off", !on && app.classList.contains("on-note")); app.classList.remove("list-peek"); note(on ? "목록을 펼쳐 둡니다" : "회의를 열면 목록을 접습니다", 2200); }
+    pin.classList.toggle("on", LS.get("mn.listPin") === "1");
+    document.body.append(tog, edge);
+    sync();
+  }
+  return { note, sync, rec, up, upDone, upFail, menuRefresh, mount };
+})();
+W.note = UI.note;
+
+/* ================= 로그인 화면 ================= */
+function gate() {
+  return new Promise((resolve) => {
+    const err = el("p", { class: "err", hidden: true });
+    const btn = el("button", { type: "button", class: "gbtn" },
+      el("span", { class: "g", "aria-hidden": "true" }), "Google 계정으로 계속");
+    btn.querySelector(".g").innerHTML = '<svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+    const g = el("div", { class: "mnw-gate" },
+      el("div", { class: "card" },
+        el("div", { class: "icon", "aria-hidden": "true" }),
+        el("h1", {}, "회의록"),
+        el("p", { class: "lead" }, "회의 메모, 녹음, 자막을 한 화면에서."),
+        btn, err,
+        el("p", { class: "fine" }, "회사 계정(theconst.kr)으로 로그인하세요. 회의록은 내 구글 드라이브의 ‘", CFG.dataFolder, "’ 폴더에만 저장되고, 공유하지 않으면 나만 볼 수 있습니다.")));
+    g.querySelector(".icon").innerHTML = '<svg width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#007AFF"/><rect x="17" y="14" width="30" height="36" rx="5" fill="#fff"/><path d="M23 25h18M23 32h18M23 39h11" stroke="#007AFF" stroke-width="3" stroke-linecap="round"/></svg>';
+    btn.addEventListener("click", async () => {
+      err.hidden = true; btn.disabled = true; btn.lastChild.textContent = "로그인 중…";
+      try {
+        const tok = await getToken(true);
+        const prof = await fetchProfile(tok);
+        const old = AUTH.prof;
+        if (old && old.sub !== prof.sub) { await wipeLocal(); ["mnw.folder", "mnw.files", "mnw.dirty", "mnw.recFolder"].forEach((k) => LS.set(k, null)); }
+        AUTH.prof = prof; LS.set("mnw.prof", JSON.stringify(prof)); LS.set("mnw.consented", "1");
+        g.remove(); resolve(true);
+      } catch (e) {
+        btn.disabled = false; btn.lastChild.textContent = "Google 계정으로 계속";
+        err.textContent = (e && e.message) || String(e); err.hidden = false;
+      }
+    });
+    document.body.append(g);
+    gisLoad().catch((e) => { err.textContent = e.message; err.hidden = false; });
+  });
+}
+
+/* ================= 시작 ================= */
+const ready = (async () => {
+  let localOk = true;
+  try { await loadLocal(); } catch (e) { console.warn("idb", e); localOk = false; }
+  if (!AUTH.prof) await gate();
+  W.localOk = localOk;
+  return localOk;
+})();
+W.ready = ready;
+const PERM = { async state() { return "granted"; }, async request() { return {}; }, async manage() {} };
+window.claude = {
+  async use(name) {
+    const ok = await ready;
+    switch (name) {
+      case "db": return ok ? DB : null;
+      case "sample": return aiOn() ? sample : null;
+      case "dictation": return (window.MediaRecorder || SR) ? DICT : null;
+      case "downloads": return DL;
+      case "user": return USER;
+      case "permissions": return PERM;
+      default: return null;
+    }
+  },
+};
+ready.then(() => {
+  const start = () => {
+    UI.mount();
+    // 화면을 띄운 뒤 드라이브와 맞추기 (토큰이 없으면 '드라이브 연결하기' 표시)
+    setTimeout(() => SYNC.run(false), 300);
+    setInterval(() => { if (!document.hidden && AUTH.prof && !SYNC.st.busy) SYNC.run(false); }, 90000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && AUTH.prof && Date.now() - SYNC.st.at > 20000) SYNC.run(false); });
+    window.addEventListener("online", () => SYNC.run(false));
+    checkLeftovers();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+});
+window.addEventListener("beforeunload", (e) => { if (REC.st === "rec" || UP.busy) { e.preventDefault(); e.returnValue = ""; } });
+})();
