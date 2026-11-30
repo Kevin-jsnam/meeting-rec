@@ -344,7 +344,8 @@ function recStart(meta, onLost) {
     bk.sess(REC.meta);
     REC.rec.ondataavailable = (e) => { if (e.data && e.data.size) { REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = Date.now() - REC.t0; bk.sess(REC.meta); } };
     stream.getAudioTracks().forEach((t) => t.addEventListener("ended", () => { if (REC.st === "rec") { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); } }));
-    REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec();
+    try { if (REC.ac) { const src = REC.ac.createMediaStreamSource(stream); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 512; src.connect(REC.an); } } catch { REC.an = null; }
+    REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec(); meterLoop();
     return true;
   }).catch((e) => {
     try { REC.ac && REC.ac.close(); } catch {} REC.ac = null; REC.st = "idle";
@@ -372,6 +373,24 @@ function recStop() {
   });
 }
 W.recState = () => REC.st;
+// 상단 녹음 버튼의 소리 막대(7개)와 경과 시간
+function meterLoop() {
+  const buf = new Uint8Array(512), hist = new Array(7).fill(0); let last = 0;
+  const f = (ts) => {
+    if (REC.st !== "rec") { document.querySelectorAll(".recbtn .t").forEach((x) => { x.textContent = "00:00"; }); return; }
+    requestAnimationFrame(f);
+    if (ts - last < 90) return; last = ts;
+    let v = 0;
+    if (REC.an) { REC.an.getByteTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) { const x = (buf[i] - 128) / 128; sum += x * x; } v = Math.min(1, Math.sqrt(sum / buf.length) * 5); }
+    hist.shift(); hist.push(v);
+    const sec = Math.floor((Date.now() - REC.t0) / 1000), tt = (sec >= 3600 ? Math.floor(sec / 3600) + ":" : "") + pad(Math.floor(sec / 60) % 60) + ":" + pad(sec % 60);
+    document.querySelectorAll(".recbtn").forEach((b) => {
+      const t = b.querySelector(".t"); if (t) t.textContent = tt;
+      b.querySelectorAll(".wave i").forEach((i, k) => { i.style.height = Math.max(3, Math.round(3 + hist[k] * 11)) + "px"; });
+    });
+  };
+  requestAnimationFrame(f);
+}
 
 /* 녹음 파일 → 드라이브 */
 const recFolder = () => LS.json("mnw.recFolder", null);
@@ -557,12 +576,12 @@ const UI = (() => {
   function syncText() {
     const s = SYNC.st;
     if (!AUTH.prof) return ["off", "로그인 필요"];
-    if (s.state === "sync") return ["busy", "드라이브와 맞추는 중…"];
+    if (s.state === "sync") return ["busy", "맞추는 중…"];
     if (s.state === "need") return ["warn", "드라이브 연결하기"];
-    if (s.state === "offline") return ["warn", "오프라인 · 이 기기에 저장됨"];
-    if (s.state === "err") return ["warn", "드라이브 저장 실패 · 다시 시도"];
+    if (s.state === "offline") return ["warn", "오프라인 · 기기에 저장"];
+    if (s.state === "err") return ["warn", "저장 실패 · 다시 시도"];
     if (s.dirty.size) return ["busy", "저장 대기 중"];
-    return ["ok", s.at ? "드라이브에 저장됨 · " + hm(s.at) : "드라이브 연결됨"];
+    return ["ok", s.at ? "저장됨 · " + hm(s.at) : "드라이브 연결됨"];
   }
   function sync() {
     if (!chip) return;
@@ -591,17 +610,20 @@ const UI = (() => {
   function menuRefresh() {
     if (!menu) return;
     const p = AUTH.prof || {}, rf = recFolder(), [c, t] = syncText();
+    const row = (label, val, on, cls = "") => el("button", { type: "button", class: "it " + cls, onclick: on }, el("span", { class: "lb" }, label), val != null ? el("small", { class: c && cls.includes("sync") ? c : "" }, val) : null);
+    const ai = el("input", { type: "checkbox", role: "switch", "aria-label": "AI 정리·요약", onchange: (e) => { LS.set("mnw.ai", e.target.checked ? "1" : null); note(e.target.checked ? "AI를 켰습니다. 새로고침하면 적용됩니다" : "AI를 껐습니다. 새로고침하면 적용됩니다", 3500); setTimeout(() => location.reload(), 1200); } });
+    ai.checked = aiOn();
     menu.replaceChildren(
       el("div", { class: "who" }, el("b", {}, p.name || "로그인 안 됨"), el("span", {}, p.email || "")),
-      el("button", { type: "button", class: "it", onclick: () => SYNC.run(true) }, el("span", {}, "지금 드라이브와 맞추기"), el("small", { class: c }, t)),
-      el("button", { type: "button", class: "it", onclick: () => W.pickRecFolder() }, el("span", {}, "녹음 저장 폴더"), el("small", {}, rf ? rf.name : "처음 녹음할 때 고릅니다")),
-      el("label", { class: "it sw" }, el("span", {}, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")),
-        el("input", { type: "checkbox", role: "switch", checked: aiOn(), onchange: (e) => { LS.set("mnw.ai", e.target.checked ? "1" : null); note(e.target.checked ? "AI를 켰습니다. 새로고침하면 적용됩니다" : "AI를 껐습니다. 새로고침하면 적용됩니다", 3500); setTimeout(() => location.reload(), 1200); } })),
-      el("div", { class: "sep" }),
-      el("button", { type: "button", class: "it", onclick: () => pickImport() }, el("span", {}, "가져오기 (이전 회의록 JSON)")),
-      el("button", { type: "button", class: "it", onclick: () => { const d = new Date(); saveFile(new Blob([JSON.stringify(W.exportData())], { type: "application/json" }), `회의록-백업-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`); } }, el("span", {}, "백업 파일 내려받기")),
-      el("div", { class: "sep" }),
-      el("button", { type: "button", class: "it danger", onclick: () => W.signOut() }, el("span", {}, "로그아웃")));
+      el("div", { class: "grp" },
+        row("드라이브와 맞추기", t, () => SYNC.run(true), "sync"),
+        row("녹음 저장 폴더", rf ? rf.name : "첫 녹음 때 고름", () => W.pickRecFolder()),
+        el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")), ai)),
+      el("div", { class: "grp" },
+        row("정리 기준", null, () => { closeMenu(); const b = document.querySelector('[data-pane="rules"]'); if (b) b.click(); }),
+        row("가져오기 (이전 회의록 JSON)", null, () => pickImport()),
+        row("백업 파일 내려받기", null, () => { const d = new Date(); saveFile(new Blob([JSON.stringify(W.exportData())], { type: "application/json" }), `회의록-백업-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`); })),
+      el("div", { class: "grp" }, row("로그아웃", null, () => W.signOut(), "danger")));
   }
   function pickImport() {
     const inp = el("input", { type: "file", accept: "application/json,.json", hidden: true });
@@ -622,35 +644,36 @@ const UI = (() => {
     menu.style.top = Math.round(r.bottom + 6) + "px"; menu.style.left = Math.max(8, Math.round(Math.min(r.left, window.innerWidth - 328))) + "px";
     setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
   }
+  const svgI = (id, n = 22) => `<svg width="${n}" height="${n}" aria-hidden="true"><use href="#${id}"/></svg>`;
   function mount() {
-    const lh = $(".lh"), foot = $(".lfoot");
+    const top = $(".lhtop"), slot = $(".lhslot"), fslot = $(".lfslot");
     const p = AUTH.prof || {};
-    const acct = el("button", { type: "button", class: "ib mnw-acct", "aria-label": "계정·설정", title: (p.email || "계정") + " · 설정", onclick: (e) => openMenu(e.currentTarget) },
-      p.picture ? el("img", { src: p.picture, alt: "", referrerpolicy: "no-referrer" }) : el("span", {}, (p.name || p.email || "?").slice(0, 1)));
-    if (lh) lh.insertBefore(acct, $("#homeBtn"));
+    const acct = el("button", { type: "button", class: "ib mnw-acct", "aria-label": "계정·설정", title: (p.email || "계정") + " · 설정", onclick: (e) => openMenu(e.currentTarget) });
+    acct.innerHTML = svgI("i-person");
+    if (top) top.insertBefore(acct, $("#newBtn"));
     chip = el("button", { type: "button", class: "mnw-chip", onclick: () => SYNC.run(true) }, el("i"), el("span", {}, ""));
-    if (foot) foot.before(el("div", { class: "mnw-syncrow" }, chip));
+    if (fslot) fslot.replaceWith(chip);
+    const ttl = $("#lhTitle"); if (ttl) ttl.addEventListener("click", () => { const hb = $("#homeBtn"); if (hb) hb.click(); });
     recEl = el("div", { class: "mnw-recdot", hidden: true, title: "녹음 중" }, el("i"), "녹음 중");
     document.body.append(recEl);
-    // 접힌 목록: 왼쪽 가장자리·버튼으로 잠깐 열기, 핀으로 고정
     const app = $("#app");
-    const tog = el("button", { type: "button", class: "mnw-side", "aria-label": "목록 보기", title: "목록 보기 (길게 누르면 고정)" });
-    tog.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.8"/></svg>';
-    let pressT = 0, longed = false;
-    tog.addEventListener("pointerdown", () => { longed = false; pressT = setTimeout(() => { longed = true; pinList(true); }, 600); });
-    tog.addEventListener("pointerup", () => clearTimeout(pressT));
-    tog.addEventListener("click", () => { if (longed) return; app.classList.toggle("list-peek"); });
+    // 목록 안 왼쪽 위: 목록 접기 / (서랍으로 열렸을 때) 목록 고정
+    const dock = el("button", { type: "button", class: "ib mnw-dock", "aria-label": "목록 접기", title: "목록 접기·고정" });
+    dock.innerHTML = svgI("i-side");
+    dock.addEventListener("click", () => {
+      if (app.classList.contains("list-peek")) { LS.set("mn.listPin", "1"); app.classList.remove("list-off", "list-peek", "hide-list"); note("목록을 펼쳐 둡니다", 2000); }
+      else { LS.set("mn.listPin", null); app.classList.add("list-off"); note("목록을 접었습니다. 왼쪽 위 버튼으로 다시 엽니다", 2600); }
+    });
+    if (slot) slot.replaceWith(dock);
+    // 접힌 목록: 왼쪽 위 버튼·왼쪽 가장자리로 잠깐 열기
+    const tog = el("button", { type: "button", class: "mnw-side", "aria-label": "목록 보기", title: "목록 보기" });
+    tog.innerHTML = svgI("i-side");
+    tog.addEventListener("click", () => app.classList.toggle("list-peek"));
     const edge = el("div", { class: "mnw-edge", "aria-hidden": "true" });
     edge.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") app.classList.add("list-peek"); });
     const list = $(".col-list");
-    if (list) list.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && app.classList.contains("list-off")) app.classList.remove("list-peek"); });
-    document.addEventListener("pointerdown", (e) => { if (app.classList.contains("list-peek") && !e.target.closest(".col-list") && !e.target.closest(".mnw-side")) app.classList.remove("list-peek"); }, true);
-    const pin = el("button", { type: "button", class: "ib mnw-pin", "aria-label": "목록 고정", title: "목록을 항상 펼쳐 두기" });
-    pin.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24"><path d="M15 4.5l4.5 4.5-3 1-3.5 3.5.5 4-1.5 1.5-3.5-3.5L5 19l-.5-.5 3.5-3.5L4.5 11.5 6 10l4 .5L13.5 7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
-    pin.addEventListener("click", () => pinList(!(LS.get("mn.listPin") === "1")));
-    if (lh) lh.insertBefore(pin, acct);
-    function pinList(on) { LS.set("mn.listPin", on ? "1" : null); pin.classList.toggle("on", on); app.classList.toggle("list-off", !on && app.classList.contains("on-note")); app.classList.remove("list-peek"); note(on ? "목록을 펼쳐 둡니다" : "회의를 열면 목록을 접습니다", 2200); }
-    pin.classList.toggle("on", LS.get("mn.listPin") === "1");
+    if (list) list.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && (app.classList.contains("list-off") || app.classList.contains("hide-list"))) app.classList.remove("list-peek"); });
+    document.addEventListener("pointerdown", (e) => { if (app.classList.contains("list-peek") && !e.target.closest(".col-list") && !e.target.closest(".mnw-side") && !e.target.closest(".mnw-menu")) app.classList.remove("list-peek"); }, true);
     document.body.append(tog, edge);
     sync();
   }

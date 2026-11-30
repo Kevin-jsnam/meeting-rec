@@ -123,9 +123,9 @@ function renderList() {
   for (const m of rows) {
     const gg = dayGroup(when(m)); if (gg !== g) { g = gg; out.push(h("div", { class: "lgroup" }, g)); }
     out.push(h("button", { class: "lrow", type: "button", "aria-current": String(S.pane === "note" && S.sel === m.id), onclick: () => go("note", m.id) },
-      h("b", {}, isMeeting(m) ? h("span", { class: "mtag" }, "회의") : null, m.title || (isMeeting(m) ? "제목 없는 회의" : "새 노트"), m.report || m.aiDone ? h("span", { class: "mk", style: "display:inline" }, "✦") : null),
-      isMeeting(m) ? h("span", {}, h("em", {}, fmtDate(m.date).replace(/ \(.\)/, "") + (m.time ? " " + m.time : "")), meetingStatus(m).label + " · " + meetingSub(m))
-        : h("span", {}, h("em", {}, rowTime(when(m))), restText(m) || "추가 텍스트 없음")));
+      h("b", {}, m.title || (isMeeting(m) ? "제목 없는 회의" : "새 노트")),
+      isMeeting(m) ? h("span", {}, h("em", {}, m.date === todayStr() ? (m.time ? ampm(m.time) : "오늘") : fmtDate(m.date).replace(/ \(.\)/, "")), meetingStatus(m).label.replace("✦ ", "") + " · " + meetingSub(m))
+        : h("span", {}, h("em", {}, dayGroup(when(m)) === "오늘" ? rowTime(when(m)) : fmtDate(new Date(when(m) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)).replace(/ \(.\)/, "")), restText(m) || "추가 텍스트 없음")));
   }
   $("#lbody").replaceChildren(...(out.length ? out : [h("div", { class: "lempty" }, S.meetings.length ? "찾는 노트가 없습니다" : "오른쪽 위 연필 버튼으로 첫 노트를 만드세요")]));
 }
@@ -890,12 +890,12 @@ function renderNote(full) {
   const camB = h("button", { class: "ib", type: "button", "aria-label": "사진 찍기·넣기", title: "사진 찍기·넣기", disabled: !canWrite, onclick: pickPhoto }, icon("i-camera"));
   const clipB = h("button", { class: "ib", type: "button", "aria-label": "대본 파일 넣기", title: "대본 파일 넣기", disabled: !canWrite, onclick: () => fileIn.click() }, icon("i-clip"));
   const moreB = h("button", { class: "ib", type: "button", "aria-label": "더보기", onclick: () => moreMenu(moreB) }, icon("i-more"));
-  const orgB = h("button", { class: "tbtn", type: "button", disabled: !canWrite, onclick: () => orgPop(orgB) }, icon("i-spark", 18), "정리");
+  const orgB = h("button", { class: "ib org", type: "button", "aria-label": "정리", title: "AI로 정리", disabled: !canWrite, onclick: () => orgPop(orgB) }, icon("i-spark"), h("span", { class: "org-l" }));
   const prog = h("div", { class: "prog" });
   const scroll = h("div", { class: "scroll" });
   const paper = h("div", { class: "paper" });
   scroll.append(paper);
-  pane.replaceChildren(h("div", { class: "tb" }, backBtn(), seg, h("span", { class: "grow" }), penB, camB, clipB, fileIn, moreB, orgB), prog, scroll);
+  pane.replaceChildren(h("div", { class: "tb" }, backBtn(), seg, h("span", { class: "grow" }), penB, camB, clipB, fileIn, orgB, moreB), prog, scroll);
   N.dom = { id: S.sel, seg, penB, camB, orgB, prog, scroll, paper, key: "" };
   // 편집기
   const date = h("div", { class: "ndate" });
@@ -1646,7 +1646,7 @@ async function runOrganize(styleKey, extra = "") {
     toast((e && e.name === "AbortError") ? "중지했습니다" : e && e.code === "not_granted" ? "AI 사용이 허용되지 않았습니다" : e && e.code === "rate_limited" ? "AI 사용량이 많습니다. 잠시 뒤 다시 눌러 주세요" : e && e.code === "too_big" ? "정리 결과가 너무 큽니다. ‘짧게’로 다시 시도해 주세요" : "정리하지 못했습니다. 다시 눌러 주세요", 3600);
   } finally {
     N.busy = false; N.ctl = null;
-    if (N.dom) { N.dom.prog.replaceChildren(); N.dom.orgB.lastChild.textContent = "정리"; N.dom.orgB.disabled = !canWrite; }
+    if (N.dom) { N.dom.prog.replaceChildren(); N.dom.orgB.lastChild.textContent = ""; N.dom.orgB.disabled = !canWrite; }
   }
 }
 async function syncActions(m, list) {
@@ -2091,20 +2091,21 @@ function renderMeeting(full) {
   M.id = m.id; M.data = editable(m); M.sel = 0; M.tx = ""; M.txSaved = ""; M.txEdit = false; M.panel = false;
   N.id = m.id; N.text = ""; N.saved = ""; N.ink = null; N.view = m.report ? N.view : "note";
   const seg = h("div", { class: "seg", role: "group", "aria-label": "보기" });
-  const txB = h("button", { class: "tbtn", type: "button", style: "font-weight:500", onclick: () => togglePanel() }, "대본");
+  const txB = h("button", { class: "ib txb", type: "button", "aria-label": "대본", title: "대본 보기·숨기기", onclick: () => togglePanel() }, icon("i-tx"));
   const recB = REC_URL ? h("button", { class: "tbtn recgo", type: "button", title: "녹음 화면을 열거나, 이미 열려 있으면 그 화면으로 갑니다", onclick: openRecorder }, h("span", { class: "rdot" }), recLbl()) : null;
-  const micB = dict ? h("button", { class: "tbtn mic", type: "button", style: "font-weight:500", disabled: !canWrite, title: "녹음하면서 말한 내용을 대본 칸에 자막으로 적습니다. 끝내면 녹음 파일을 구글 드라이브에 올립니다", onclick: toggleDictation }, h("span", { class: "rdot" }), h("span", {}, "녹음")) : null;
+  const micB = dict ? h("button", { class: "tbtn mic recbtn", type: "button", "aria-label": "녹음 시작", disabled: !canWrite, title: "녹음하면서 말한 내용을 대본 칸에 자막으로 적습니다. 끝내면 녹음 파일을 구글 드라이브에 올립니다", onclick: toggleDictation },
+    h("span", { class: "r" }), h("span", { class: "wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("i"))), h("span", { class: "t" }, "00:00"), h("span", { class: "lbl" }, "녹음")) : null;
   const penB = h("button", { class: "ib", type: "button", "aria-label": "펜슬로 쓰기", title: "펜슬로 쓰기", disabled: !canWrite, onclick: () => N.pen ? stopPen() : startPen() }, icon("i-pen"));
   const camB = h("button", { class: "ib", type: "button", "aria-label": "사진 찍기·넣기", title: "사진 찍기·넣기", disabled: !canWrite, onclick: pickPhoto }, icon("i-camera"));
   const moreB = h("button", { class: "ib", type: "button", "aria-label": "더보기", onclick: () => meetingMenu(moreB) }, icon("i-more"));
-  const orgB = h("button", { class: "tbtn", type: "button", disabled: !canWrite, onclick: () => orgPop(orgB) }, icon("i-spark", 18), "정리");
+  const orgB = h("button", { class: "ib org", type: "button", "aria-label": "정리", title: "AI로 정리", disabled: !canWrite, onclick: () => orgPop(orgB) }, icon("i-spark"), h("span", { class: "org-l" }));
   const state = h("span", { class: "mstate" });
   const prog = h("div", { class: "prog" });
   const scroll = h("div", { class: "scroll" }), paper = h("div", { class: "paper mpaper" });
   scroll.append(paper);
   const panel = h("aside", { class: "tpanel", hidden: true });
   const wrap = h("div", { class: "mwrap" }, scroll, panel);
-  pane.replaceChildren(h("div", { class: "tb" }, backBtn(), seg, h("span", { class: "grow" }), state, recB, micB, txB, penB, camB, moreB, orgB), prog, wrap);
+  pane.replaceChildren(h("div", { class: "tb" }, backBtn(), seg, h("span", { class: "grow" }), state, recB, micB, txB, penB, camB, orgB, moreB), prog, wrap);
   const form = h("div", { class: "mform" }), inkBox = h("div", { class: "ink", hidden: true }, h("span", { class: "lbl" }, "필기"));
   const repView = h("div", {});
   const noteView = h("div", {}, form, inkBox);
@@ -2129,7 +2130,7 @@ function patchMeeting(m, first) {
     if (m.report) d.repView.replaceChildren(reportView(m.report, m), reportTools(m));
     else d.repView.replaceChildren(h("p", { class: "rep note" }, "이전 버전에서 만든 정리본입니다. ✦ 정리를 누르면 지금 기준으로 다시 정리합니다."), h("div", { class: "legacy" }, ...sanitizeHtml(m.docHtml).childNodes));
   }
-  M.dom.txB.textContent = M.tx ? (M.panel ? "대본 닫기" : "대본") : "대본 넣기";
+  M.dom.txB.setAttribute("aria-label", M.tx ? (M.panel ? "대본 숨기기" : "대본 보기") : "대본 넣기"); M.dom.txB.title = M.dom.txB.getAttribute("aria-label");
   M.dom.txB.classList.toggle("on", M.panel);
   M.dom.wrap.classList.toggle("panel-on", M.panel);
   app.classList.toggle("hide-list", M.panel && window.innerWidth < 1400);
@@ -2161,15 +2162,10 @@ function openRecorder() {
 }
 function recPill() {
   const d = M.data, has = !!M.tx.trim();
-  const st = liveHere() ? { c: "wait", t: "녹음 중" } : has ? { c: "ok", t: `대본 연결됨 · ${M.tx.length.toLocaleString()}자` } : d.txStatus === "waiting" ? { c: "wait", t: "대본 기다리는 중" } : { c: "none", t: "녹음 안 함" };
-  return h("span", { class: "recpill" },
-    h("button", { type: "button", class: "pill2 " + st.c, title: has ? "대본 보기" : "누르면 ‘대본 기다리는 중’으로 표시", disabled: !canWrite && !has, onclick: () => {
-      if (has) { togglePanel(true); return; }
-      d.txStatus = d.txStatus === "waiting" ? "none" : "waiting"; schedMeeting(); patchMeeting(S.meetings.find(x => x.id === M.id));
-    } }, h("span", { class: "dot2" }), st.t),
-    REC_URL && !has ? h("button", { type: "button", class: "recgo", onclick: openRecorder }, h("span", { class: "rdot" }), recLbl()) : null,
-    !has ? h("button", { type: "button", class: "lnk", onclick: () => togglePanel(true) }, "대본 넣기") : null,
-    !dict && window.claude && canWrite && !REC_URL ? h("button", { type: "button", class: "lnk", style: "color:var(--muted)", onclick: dictHelp }, "녹음 방법") : null);
+  if (liveHere()) return h("span", { class: "recpill live" }, h("span", { class: "rd" }), "녹음 중");
+  if (has) return h("button", { type: "button", class: "recpill link", onclick: () => togglePanel(true) }, `대본 ${M.tx.length.toLocaleString()}자`);
+  if (d.txStatus === "waiting") return h("button", { type: "button", class: "recpill link wait", title: "누르면 표시를 끕니다", disabled: !canWrite, onclick: () => { d.txStatus = "none"; schedMeeting(); patchMeeting(S.meetings.find(x => x.id === M.id)); } }, "대본 기다리는 중");
+  return h("button", { type: "button", class: "recpill link", disabled: !canWrite, onclick: () => togglePanel(true) }, "대본 넣기");
 }
 async function dictHelp() {
   const C = window.claude; let st = "확인 불가", P = null;
@@ -2197,17 +2193,47 @@ function buildForm(focusSel) {
   pin.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addP(); } else if (e.key === "Backspace" && !pin.value && d.people.length) { d.people.pop(); schedMeeting(); buildForm(".pin"); } });
   pin.addEventListener("blur", () => { if (pin.value.trim()) addP(); });
   const people = h("dd", { class: "people" }, ...d.people.map((p, i) => h("button", { type: "button", class: "pchip", title: "누르면 삭제", disabled: ro, onclick: () => { d.people.splice(i, 1); schedMeeting(); buildForm(); } }, p, h("span", { "aria-hidden": "true" }, " ×"))), pin);
-  const props = h("dl", { class: "props" },
+  const dline = h("div", { class: "mdate" }, longWhen(d));
+  const props = metaLine();
+  const _oldProps = h("dl", { class: "props" },
     h("dt", {}, "일시"), h("dd", {}, date, time),
     h("dt", {}, "유형"), h("dd", {}, type),
     h("dt", {}, "참석자"), people,
     h("dt", {}, "녹음"), h("dd", {}, recPill()));
   const agendas = d.agenda.map((a, i) => agendaBlock(a, i, ro));
-  const addA = h("button", { type: "button", class: "addrow", disabled: ro, onclick: () => { d.agenda.push(emptyAgenda()); schedMeeting(); buildForm(`.agenda[data-i="${d.agenda.length - 1}"] .a-title`); } }, "+ 안건 추가");
+  const addA = h("button", { type: "button", class: "addrow", disabled: ro, onclick: () => { d.agenda.push(emptyAgenda()); schedMeeting(); buildForm(`.agenda[data-i="${d.agenda.length - 1}"] .a-title`); } }, "안건 추가");
   const memoE = mBed(d.memo, "안건에 넣기 애매한 내용, 회의 중 떠오른 생각 · ‘/’로 블록 넣기", "기타 메모", v => d.memo = v, "", ro);
   M.dom.memoEd = memoE; const memo = memoE.el;
-  F.replaceChildren(title, props, ...agendas, addA, h("div", { class: "msec" }, h("div", { class: "msec-h" }, "기타 메모"), memo));
+  F.replaceChildren(dline, title, props, ...agendas, addA, h("div", { class: "msec" }, h("div", { class: "msec-h" }, "기타 메모"), memo));
   if (focusSel) { const el = $(focusSel, F); if (el) el.focus(); }
+}
+const ampm = (t) => { if (!t) return ""; const [hh, mm] = t.split(":").map(Number); if (isNaN(hh)) return t; return `${hh < 12 ? "오전" : "오후"} ${hh % 12 || 12}:${pad2(mm || 0)}`; };
+function longWhen(d) { if (!d.date) return ""; const [y, m, dd] = d.date.split("-"); return `${+y}년 ${+m}월 ${+dd}일${d.time ? " " + ampm(d.time) : ""}`; }
+function metaLine() {
+  const d = M.data, ro = !canWrite;
+  const open = (e) => { if (!ro) metaPop(e.currentTarget); };
+  return h("div", { class: "mmeta" },
+    h("button", { type: "button", class: "mm", onclick: open, title: "일시·유형 고치기" }, icon("i-cal", 16), `${fmtDate(d.date)}${d.time ? " " + ampm(d.time) : ""} · ${d.mtype}`),
+    h("button", { type: "button", class: "mm" + (d.people.length ? "" : " ph"), onclick: open, title: "참석자 고치기" }, icon("i-ppl", 16), d.people.length ? d.people.join(", ") : "참석자 추가"),
+    recPill());
+}
+function refreshMeta() { const F = M.dom && M.dom.form; if (!F) return; const a = $(".mmeta", F), b = $(".mdate", F); if (a) a.replaceWith(metaLine()); if (b) b.textContent = longWhen(M.data); }
+function metaPop(anchor) {
+  const d = M.data;
+  const ch = () => { schedMeeting(); refreshMeta(); if (M.dom && M.dom.state) M.dom.state.textContent = "편집 중…"; };
+  const date = h("input", { type: "date", value: d.date, "aria-label": "날짜", onchange: (e) => { d.date = e.target.value || todayStr(); ch(); } });
+  const time = h("input", { type: "time", value: d.time, "aria-label": "시간", onchange: (e) => { d.time = e.target.value; ch(); } });
+  const type = h("select", { "aria-label": "회의 유형", onchange: (e) => { d.mtype = e.target.value; ch(); } }, ...MTYPES.concat(MTYPES.includes(d.mtype) ? [] : [d.mtype]).map(t => h("option", { value: t, selected: t === d.mtype }, t)));
+  const chips = h("div", { class: "mp-chips" });
+  const pin = h("input", { type: "text", class: "mp-pin", placeholder: "이름 입력 후 Enter", "aria-label": "참석자 추가" });
+  const draw = () => chips.replaceChildren(...d.people.map((p, i) => h("button", { type: "button", class: "pchip", title: "누르면 삭제", onclick: () => { d.people.splice(i, 1); ch(); draw(); } }, p, h("span", { "aria-hidden": "true" }, " ×"))));
+  const add = () => { const v = pin.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean); if (!v.length) return; for (const x of v) if (!d.people.includes(x)) d.people.push(x); pin.value = ""; ch(); draw(); };
+  pin.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); add(); } else if (e.key === "Backspace" && !pin.value && d.people.length) { d.people.pop(); ch(); draw(); } });
+  pin.addEventListener("blur", add);
+  draw();
+  openPop(anchor, [h("div", { class: "mp" },
+    h("label", { class: "mp-r" }, h("span", {}, "날짜"), date), h("label", { class: "mp-r" }, h("span", {}, "시간"), time), h("label", { class: "mp-r" }, h("span", {}, "유형"), type),
+    h("div", { class: "mp-r col" }, h("span", {}, "참석자"), chips, pin))], "metapop");
 }
 function mBed(val, ph, label, fn, cls, ro) {
   const e = blockEd({ compact: true, ro, ph, label, text: val, onChange: (v) => { fn(v); schedMeeting(); if (M.dom && M.dom.state) M.dom.state.textContent = "편집 중…"; } });
@@ -2221,7 +2247,7 @@ function agendaBlock(a, i, ro) {
   const todos = a.todos.map((t, k) => h("div", { class: "trow2" + (t.done ? " done" : "") },
     h("button", { type: "button", class: "chk" + (t.done ? " on" : ""), "aria-label": "완료", disabled: ro, onclick: () => { t.done = !t.done; schedMeeting(); buildForm(); } }),
     h("input", { type: "text", class: "tt2", value: t.t, placeholder: "할 일", "aria-label": "할 일", disabled: ro, oninput: set(v => t.t = v) }),
-    h("div", { class: "tmeta" }, h("input", { type: "text", class: "tc", value: t.owner, placeholder: "담당", "aria-label": "담당", disabled: ro, oninput: set(v => t.owner = v) }),
+    h("div", { class: "tmeta" }, h("input", { type: "text", class: "tc", value: t.owner, placeholder: "담당", "aria-label": "담당", disabled: ro, oninput: set(v => t.owner = v) }), h("span", { class: "tsep" }, "·"),
       h("input", { type: "text", class: "tc", value: t.due, placeholder: "기한", "aria-label": "기한", disabled: ro, oninput: set(v => t.due = v) })),
     h("button", { type: "button", class: "x", "aria-label": "할 일 삭제", disabled: ro, onclick: () => { a.todos.splice(k, 1); schedMeeting(); buildForm(); } }, "×")));
   const block = h("div", { class: "agenda", "data-i": i },
@@ -2231,9 +2257,9 @@ function agendaBlock(a, i, ro) {
         const b = e.currentTarget; if (b.dataset.arm !== "1" && (a.title || a.discuss || a.decision || a.todos.length)) { b.dataset.arm = "1"; b.textContent = "삭제?"; setTimeout(() => { b.dataset.arm = ""; b.textContent = "×"; }, 3000); return; }
         d.agenda.splice(i, 1); M.sel = 0; schedMeeting(); buildForm(); } }, "×") : null),
     h("div", { class: "lab" },
-      h("b", {}, "논의"), ta(a.discuss, "논의 내용 · ‘/’로 목록·토글·할 일", "논의", v => a.discuss = v),
-      h("b", {}, "결정"), ta(a.decision, "결정된 것 · 비워 두면 정리할 때 AI가 채웁니다", "결정", v => a.decision = v, "dec"),
-      h("b", {}, "할 일"), h("div", { class: "todos" }, ...todos, h("button", { type: "button", class: "addrow small", disabled: ro, onclick: () => { a.todos.push({ t: "", owner: "", due: "", done: false }); schedMeeting(); buildForm(`.agenda[data-i="${i}"] .trow2:last-of-type .tt2`); } }, "+ 할 일"))));
+      ta(a.discuss, "논의 내용", "논의", v => a.discuss = v, "disc"),
+      h("b", {}, "결정"), ta(a.decision, "비워 두면 정리할 때 채웁니다", "결정", v => a.decision = v, "dec"),
+      a.todos.length ? h("b", {}, "할 일") : null, h("div", { class: "todos" }, ...todos, h("button", { type: "button", class: "addrow small", disabled: ro, onclick: () => { a.todos.push({ t: "", owner: "", due: "", done: false }); schedMeeting(); buildForm(`.agenda[data-i="${i}"] .trow2:last-of-type .tt2`); } }, "할 일 추가"))));
   block.addEventListener("focusin", () => { M.sel = i; markSel(); });
   if (M.sel === i) block.classList.add("cur");
   return block;
@@ -2280,8 +2306,8 @@ function bindDict() {
 function micState() {
   const b = M.dom && M.dom.micB; if (!b) return;
   const on = liveHere() && LV.src !== "rec";
-  b.classList.toggle("on", on);
-  b.lastChild.textContent = on ? "녹음 끝내기" : "녹음";
+  b.classList.toggle("on", on); b.classList.toggle("live", on);
+  b.setAttribute("aria-label", on ? "녹음 끝내기" : "녹음 시작"); b.title = on ? "누르면 녹음을 끝내고 드라이브에 올립니다" : "녹음하면서 자막을 대본 칸에 적습니다";
 }
 function toggleDictation() {
   if (LV.on && LV.src === "rec") { toast("녹음 화면에서 자막을 받는 중입니다"); return; }
@@ -2391,27 +2417,33 @@ ${tx.slice(-40000)}`;
     if (c === "not_granted") RS.on = false;
   } finally { RS.busy = false; drawPanel(); }
 }
+function rsBody(t) {
+  const box = h("div", { class: "rs-body" }); let ul = null;
+  for (const raw of String(t).split("\n")) {
+    const l = raw.trim(); if (!l) continue;
+    if (/^■/.test(l)) { ul = null; box.append(h("div", { class: "rs-h" }, l.replace(/^■\s*/, ""))); }
+    else if (/^[•\-·*]/.test(l)) { if (!ul) { ul = h("ul"); box.append(ul); } const x = l.replace(/^[•\-·*]\s*/, ""); if (x) ul.append(h("li", {}, x)); }
+    else { ul = null; box.append(h("p", {}, l)); }
+  }
+  return box;
+}
 function sumBox() {
   if (!M.id) return null;
   const mine = RS.mid === M.id, live = liveHere();
   if (!live && !(mine && RS.text)) return null;
-  const top = h("div", { class: "lv-top" }, h("b", {}, "실시간 요약"), h("span", { class: "lv-time" }, mine ? RS.st : ""), h("span", { class: "grow" }),
-    sample && !RS.on ? h("button", { type: "button", class: "btn primary", onclick: () => { RS.on = true; try { localStorage.setItem("mn.recsum", "1"); } catch (e) {} recSummarize(); } }, "요약 켜기") : null,
-    sample && RS.on ? h("button", { type: "button", class: "btn", disabled: RS.busy, onclick: () => recSummarize() }, "지금 요약") : null,
-    mine && RS.text && canWrite ? h("button", { type: "button", class: "btn", onclick: () => { M.data.memo = (M.data.memo.trim() ? M.data.memo.replace(/\s*$/, "\n\n") : "") + RS.text; schedMeeting(); buildForm(); toast("요약을 메모에 넣었습니다"); } }, "메모에 넣기") : null);
-  const body = mine && RS.text ? h("div", { class: "rs-body" }, RS.text)
-    : h("p", { class: "hint", style: "margin:8px 0 0" }, !sample ? "AI(Gemini)가 꺼져 있어 요약은 쉽니다. 오른쪽 위 계정 메뉴에서 켤 수 있습니다" : RS.on ? "자막이 쌓이면 1분마다 요약합니다" : "‘요약 켜기’를 누르면 1분마다 회의 내용을 요약합니다");
-  return h("div", { class: "lv rs" }, top, body);
+  const acts = h("div", { class: "rs-acts" },
+    sample && !RS.on ? h("button", { type: "button", class: "lnk", onclick: () => { RS.on = true; try { localStorage.setItem("mn.recsum", "1"); } catch (e) {} recSummarize(); } }, "요약 켜기") : null,
+    sample && RS.on ? h("button", { type: "button", class: "lnk", disabled: RS.busy, onclick: () => recSummarize() }, "지금 요약") : null,
+    mine && RS.text && canWrite ? h("button", { type: "button", class: "lnk", onclick: () => { M.data.memo = (M.data.memo.trim() ? M.data.memo.replace(/\s*$/, "\n\n") : "") + RS.text; schedMeeting(); buildForm(); toast("요약을 메모에 넣었습니다"); } }, "메모에 넣기") : null);
+  const body = mine && RS.text ? rsBody(RS.text)
+    : h("p", { class: "hint", style: "margin:0" }, !sample ? "AI(Gemini)가 꺼져 있어 요약은 쉽니다. 계정 메뉴에서 켤 수 있습니다" : RS.on ? "자막이 쌓이면 1분마다 요약합니다" : "‘요약 켜기’를 누르면 1분마다 회의 내용을 요약합니다");
+  return h("div", { class: "card lv rs" }, h("div", { class: "k" }, h("span", {}, "실시간 요약"), h("span", { class: "rs-st" }, mine ? RS.st : "")), body, acts.childNodes.length ? acts : null);
 }
 function liveBar() {
   if (!liveHere()) return null;
   const names = ["발언", ...M.data.people.filter(Boolean)];
-  return h("div", { class: "lv" },
-    h("div", { class: "lv-top" }, h("span", { class: "lv-dot" }), h("b", {}, "녹음 중 · 자막"), h("span", { class: "lv-time" }, clock(Date.now() - LV.t0)), h("span", { class: "grow" }),
-      LV.src === "rec" ? h("button", { type: "button", class: "btn", onclick: openRecorder }, "녹음 화면으로") : h("button", { type: "button", class: "btn", onclick: () => stopDictation() }, "녹음 끝내기")),
-    h("div", { class: "lv-who" }, h("span", { class: "hint" }, "말하는 사람"),
-      ...names.map(n => h("button", { type: "button", class: "lvchip", "aria-pressed": String((LV.who || "발언") === n), onclick: () => { LV.who = n === "발언" ? "" : n; drawPanel(); } }, n))),
-    h("div", { class: "lv-partial", "aria-live": "polite" }, LV.partial));
+  return h("div", { class: "card lv" }, h("div", { class: "k" }, h("span", {}, "말하는 사람"), h("span", { class: "lv-time" }, clock(Date.now() - LV.t0))),
+    h("div", { class: "chips" }, ...names.map(n => h("button", { type: "button", class: "lvchip", "aria-pressed": String((LV.who || "발언") === n), onclick: () => { LV.who = n === "발언" ? "" : n; drawPanel(); } }, n))));
 }
 
 /* 대본 칸 */
@@ -2435,9 +2467,9 @@ function togglePanel(open) {
 function drawPanel() {
   const P = M.dom && M.dom.panel; if (!P) return;
   if (!M.panel) { P.replaceChildren(); return; }
-  const head = h("div", { class: "tp-h" }, h("b", {}, "녹음 대본"), h("span", { class: "grow" }),
+  const head = h("div", { class: "tp-h" }, h("b", {}, "대본"), h("span", { class: "grow" }),
     M.tx && !M.txEdit && canWrite && !liveHere() ? h("button", { type: "button", class: "lnk", onclick: () => { M.txEdit = true; drawPanel(); } }, "고치기") : null,
-    h("button", { type: "button", class: "lnk", onclick: () => togglePanel(false) }, "닫기"));
+    h("button", { type: "button", class: "lnk", onclick: () => togglePanel(false) }, "숨기기"));
   if ((M.txEdit || !M.tx) && !liveHere()) {
     const ta = h("textarea", { class: "tp-ta", placeholder: "PC 전사 도구가 만든 대본을 붙여 넣으세요.\n(PC 크롬에서는 위 ‘받아쓰기’를 누르면 말하는 대로 바로 적힙니다)\n변환이 끝나면 대본이 복사되어 있으니 여기서 붙여넣기만 하면 됩니다.\n\n형식 예) [00:01:12] 화자1: 말한 내용", "aria-label": "녹음 대본", disabled: !canWrite });
     ta.value = M.tx;
@@ -2458,14 +2490,13 @@ function drawPanel() {
   const list = h("div", { class: "tp-list" });
   const drawList = () => {
     const xs = turns.filter(t => !M.txQ || (t.say + t.who).includes(M.txQ));
-    list.replaceChildren(...(xs.length ? xs.map(t => h("button", { type: "button", class: "turn2", onclick: (e) => turnMenu(e.currentTarget, t) },
-      h("span", { class: "ts" }, t.ts), h("span", { class: "who" }, t.who ? h("span", { class: "dot2", style: `background:${col(t.who)}` }) : null, t.who), h("span", { class: "say" }, hlQ(t.say, M.txQ)))) : [h("p", { class: "hint", style: "padding:12px" }, "찾는 내용이 없습니다")]));
+    list.replaceChildren(...(xs.length ? xs.map(t => (!t.who && /^—.*—$/.test(String(t.say).trim())) ? h("div", { class: "tdiv" }, String(t.say).replace(/—/g, "").trim()) : h("button", { type: "button", class: "turn2", onclick: (e) => turnMenu(e.currentTarget, t) },
+      h("span", { class: "th" }, h("b", { style: `color:${t.who ? col(t.who) : "var(--fg2)"}` }, t.who || "발언"), h("span", { class: "ts" }, t.ts)), h("span", { class: "say" }, hlQ(t.say, M.txQ)))) : [h("p", { class: "hint", style: "padding:12px" }, "찾는 내용이 없습니다")]));
   };
   drawList();
-  if (liveHere()) { if (!turns.length) list.replaceChildren(h("p", { class: "hint", style: "padding:12px" }, "말하면 여기에 한 문장씩 적힙니다. 누가 말하는지 위에서 고르면 이름이 붙습니다.")); setTimeout(() => { list.scrollTop = list.scrollHeight; }, 0); }
-  P.replaceChildren(...[head, liveBar(), sumBox(), q,
-    who.length ? h("div", { class: "share" }, ...who.map(w => h("span", { title: `${w} ${Math.round(cnt[w] / tot * 100)}%`, style: `width:${cnt[w] / tot * 100}%;background:${col(w)}` }))) : null,
-    rename, h("div", { class: "tp-tg" }, h("span", {}, "말을 누르면 넣을 안건"), target), list].filter(Boolean));
+  if (liveHere()) { if (!turns.length) list.replaceChildren(h("p", { class: "hint", style: "padding:12px" }, "말하면 여기에 한 문장씩 적힙니다. 누가 말하는지 위에서 고르면 이름이 붙습니다.")); list.append(h("div", { class: "turn2 part" }, h("span", { class: "th" }, h("b", {}, LV.who || "발언"), h("span", { class: "ts" }, clock(Date.now() - LV.t0))), h("span", { class: "say lv-partial" }, LV.partial))); setTimeout(() => { list.scrollTop = list.scrollHeight; }, 0); }
+  P.replaceChildren(...[head, liveBar(), sumBox(), liveHere() ? null : q,
+    liveHere() ? null : rename, list].filter(Boolean));
 }
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
 function renameSpeaker(old, nw) {
@@ -2480,14 +2511,14 @@ function turnMenu(anchor, t) {
   const a = M.data.agenda[M.sel] || (M.data.agenda.push(emptyAgenda()), M.data.agenda[M.sel = M.data.agenda.length - 1]);
   const line = (t.who ? t.who + ": " : "") + t.say;
   const put = (kind) => {
-    closePop();
+    closePop(); const a = M.data.agenda[M.sel] || M.data.agenda[0];
     if (kind === "discuss") a.discuss = (a.discuss.trim() ? a.discuss.replace(/\s*$/, "\n") : "") + "- " + line;
     else if (kind === "decision") a.decision = (a.decision.trim() ? a.decision.replace(/\s*$/, "\n") : "") + t.say;
     else if (kind === "todo") a.todos.push({ t: t.say, owner: "", due: "", done: false });
     else if (kind === "idea") { db.collection("ideas").add({ title: t.say.slice(0, 120), detail: "", source: "transcript", auto: false, meetingId: M.id, meetingTitle: M.data.title || "회의", x: null, y: null, c: 1, quadrant: null, createdAt: Date.now(), by: uid || null }).then(() => toast("아이디어 판 목록에 넣었습니다")).catch(() => toast("넣지 못했습니다")); return; }
     schedMeeting(); buildForm(); toast(`${M.sel + 1}번 안건 ${{ discuss: "논의", decision: "결정", todo: "할 일" }[kind]}에 넣었습니다`);
   };
-  openPop(anchor, [h("p", { class: "hint", style: "margin:4px 8px 6px" }, `${M.sel + 1}번 안건에 넣기`),
+  openPop(anchor, [h("label", { class: "tm-ag" }, h("span", {}, "넣을 안건"), h("select", { onchange: (e) => { M.sel = +e.target.value; markSel(); } }, ...M.data.agenda.map((x, i) => h("option", { value: i, selected: i === M.sel }, `${i + 1}. ${x.title || "제목 없는 안건"}`)))),
     h("button", { type: "button", onclick: () => put("discuss") }, "논의에 넣기"),
     h("button", { type: "button", onclick: () => put("decision") }, "결정에 넣기"),
     h("button", { type: "button", onclick: () => put("todo") }, "할 일로 넣기"),
@@ -2512,12 +2543,13 @@ function renderHome() {
   const todayM = mt.filter(m => m.date === today).sort(byTime);
   const up = mt.filter(m => (m.date || "") > today).sort(byTime).slice(0, 4);
   const past = mt.filter(m => (m.date || "") < today).sort((a, b) => byTime(b, a)).slice(0, 4);
-  const card = (m, showDate) => { const st = meetingStatus(m); return h("button", { type: "button", class: "mcard " + st.k, onclick: () => go("note", m.id) },
-    h("span", { class: "tm" }, showDate ? fmtDate(m.date).replace(/ \(.\)/, "") : (m.time || "—")), h("span", { class: "tt" }, m.title || "제목 없는 회의"),
-    h("span", { class: "st " + st.k }, st.label), h("span", { class: "sub" }, (showDate && m.time ? m.time + " · " : "") + meetingSub(m))); };
-  const sec = (t, xs, showDate, empty) => h("div", { class: "hsec" }, h("div", { class: "hsec-h" }, t), ...(xs.length ? xs.map(m => card(m, showDate)) : empty ? [h("p", { class: "hint" }, empty)] : []));
+  const card = (m, showDate) => { const st = meetingStatus(m); return h("button", { type: "button", class: "ir " + st.k, onclick: () => go("note", m.id) },
+    h("span", { class: "tm" }, showDate ? fmtDate(m.date).replace(/ \(.\)/, "") : (m.time || "—")),
+    h("span", { class: "tt" }, h("b", {}, m.title || "제목 없는 회의"), h("small", {}, (showDate && m.time ? m.time + " · " : "") + meetingSub(m))),
+    h("span", { class: "st" }, st.label.replace("✦ ", "")), icon("i-chev", 16)); };
+  const sec = (t, xs, showDate, empty) => h("div", { class: "hsec" }, h("div", { class: "hsec-h" }, t), xs.length ? h("div", { class: "ilist" }, ...xs.map(m => card(m, showDate))) : empty ? h("p", { class: "hint hempty" }, empty) : null);
   const left = h("div", { class: "hcol" },
-    sec("오늘 회의", todayM, false, "오늘 회의가 없습니다. ‘새 회의’로 안건부터 적어 두세요."),
+    sec("오늘", todayM, false, "오늘 회의가 없습니다. ‘새 회의’로 안건부터 적어 두세요."),
     up.length ? sec("다가오는 회의", up, true) : null,
     past.length ? sec("지난 회의", past, true) : null);
   const ord = { q1: 0, q2: 1, q3: 2, q4: 3 };
@@ -2537,8 +2569,8 @@ function renderHome() {
     memos.length ? h("div", { class: "hpanel" }, h("div", { class: "hp-h" }, h("b", {}, "최근 메모"), h("button", { type: "button", class: "lnk", onclick: () => newNote() }, "+ 메모")), ...memos.map(m => h("button", { type: "button", class: "hdec", onclick: () => go("note", m.id) }, m.title || "새 노트", h("span", { class: "hint" }, " · " + rowTime(when(m)))))) : null);
   const d = new Date();
   pane.replaceChildren(h("div", { class: "tb" }, backBtn(), h("span", { class: "grow" }),
-    h("button", { type: "button", class: "tbtn", disabled: !canWrite, onclick: newMeeting }, icon("i-plus", 18), "새 회의"),
-    h("button", { type: "button", class: "tbtn", style: "font-weight:500", disabled: !canWrite, onclick: () => newNote() }, icon("i-plus", 18), "메모")),
+    h("button", { type: "button", class: "tbtn", style: "font-weight:400", disabled: !canWrite, onclick: () => newNote() }, "새 메모"),
+    h("button", { type: "button", class: "tbtn", style: "font-weight:600", disabled: !canWrite, onclick: newMeeting }, "새 회의")),
     h("div", { class: "scroll" }, h("div", { class: "home" }, h("h1", { class: "hhello" }, `${d.getMonth() + 1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일`), h("div", { class: "hgrid" }, left, right))));
 }
 
