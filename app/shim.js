@@ -367,7 +367,7 @@ function recStop() {
       bk.sess(s);
       const blob = new Blob(REC.chunks, { type: REC.mime.split(";")[0] });
       REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; UI.rec();
-      W.lastBlob = blob;
+      W.lastBlob = blob; W.lastBlobMid = s.mid || "";
       upAudio(s, blob);
       ok(blob);
     };
@@ -447,12 +447,80 @@ async function upAudio(s, blob, interactive) {
     bk.drop(s.id);
     if (s.mid && live("meetings/" + s.mid)) { try { await DB.doc("meetings/" + s.mid).update({ audioName: name, audioId: res.id || "", audioAt: Date.now(), updatedAt: Date.now() }); } catch {} }
     UI.upDone(`녹음 파일을 드라이브 ‘${folder.name}’에 올렸습니다 · ${name}`);
+    try { window.dispatchEvent(new CustomEvent("mnw-audio", { detail: { mid: s.mid || "" } })); } catch {}
     W.lastUpload = { name, folder: folder.name, id: res.id };
   } catch (e) {
     console.warn("upload", e);
     UI.upFail(s, blob, (e && e.message) || String(e));
   } finally { UP.busy = false; }
 }
+/* 녹음 → 화자별 정식 대본 (Gemini가 음성을 직접 듣고 받아 적음) */
+W.hasAudio = (mid) => !!mid && ((W.lastBlob && W.lastBlobMid === mid) || !!(live("meetings/" + mid) || {}).audioId);
+async function audioFor(mid) {
+  if (W.lastBlob && W.lastBlobMid === mid) return W.lastBlob;
+  const m = live("meetings/" + mid) || {};
+  if (!m.audioId) throw Object.assign(new Error("이 회의에 올린 녹음 파일이 없습니다"), { code: "no_audio" });
+  const tok = await getToken(true);
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(m.audioId)}?alt=media`, { headers: { Authorization: "Bearer " + tok } });
+  if (!r.ok) throw new Error("드라이브에서 녹음 파일을 읽지 못했습니다 (" + r.status + ")");
+  const b = await r.blob();
+  return b.type && b.type !== "application/octet-stream" ? b : new Blob([b], { type: /\.webm$/i.test(m.audioName || "") ? "audio/webm" : "audio/mp4" });
+}
+const gemMime = (t) => { t = String(t || "").split(";")[0]; return t === "audio/webm" ? "video/webm" : t === "audio/mp4" || t === "audio/x-m4a" ? "audio/mp4" : (t || "audio/mp4"); };
+async function gemUpload(blob, mime, prog) {
+  const base = "https://generativelanguage.googleapis.com";
+  const s = await fetch(base + "/upload/v1beta/files", { method: "POST", headers: { "x-goog-api-key": CFG.apiKey, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(blob.size), "X-Goog-Upload-Header-Content-Type": mime, "Content-Type": "application/json" }, body: JSON.stringify({ file: { display_name: "meeting-audio" } }) });
+  const url = s.ok && s.headers.get("x-goog-upload-url");
+  if (!url) throw Object.assign(new Error("녹음을 AI로 보내지 못했습니다 (" + s.status + ")"), { code: "upload" });
+  const f = await new Promise((ok, no) => {
+    const x = new XMLHttpRequest(); x.open("POST", url);
+    x.setRequestHeader("X-Goog-Upload-Command", "upload, finalize"); x.setRequestHeader("X-Goog-Upload-Offset", "0");
+    x.upload.onprogress = (e) => { if (e.lengthComputable) prog(`녹음 보내는 중 ${Math.round(e.loaded / e.total * 100)}%`); };
+    x.onload = () => { try { const j = JSON.parse(x.responseText || "{}"); j.file ? ok(j.file) : no(new Error("보내기 실패 (" + x.status + ")")); } catch { no(new Error("보내기 실패 (" + x.status + ")")); } };
+    x.onerror = () => no(new Error("인터넷 연결을 확인해 주세요"));
+    x.send(blob);
+  });
+  let file = f;
+  for (let i = 0; file.state === "PROCESSING" && i < 120; i++) {
+    prog("AI가 녹음을 여는 중…"); await new Promise((r) => setTimeout(r, 3000));
+    file = await fetch(base + "/v1beta/" + file.name, { headers: { "x-goog-api-key": CFG.apiKey } }).then((r) => r.json());
+  }
+  if (file.state && file.state !== "ACTIVE") throw new Error("AI가 녹음 파일을 열지 못했습니다");
+  return file;
+}
+W.transcribe = async function transcribe(mid, opt = {}) {
+  const prog = opt.onProgress || (() => {});
+  if (!aiOn()) {
+    if (!confirm("녹음 음성을 Google Gemini로 보내 화자별 대본을 만듭니다.\n(회사 유료 프로젝트라 학습에는 쓰이지 않습니다)\n\nAI를 켜고 진행할까요?")) throw Object.assign(new Error("취소"), { code: "cancel" });
+    LS.set("mnw.ai", "1");
+  }
+  prog("녹음 불러오는 중…");
+  const blob = await audioFor(mid);
+  const mime = gemMime(blob.type);
+  const ppl = (opt.people || []).filter(Boolean);
+  const prompt = `이 녹음은 회의 녹음이다. 주로 한국어이고 영어가 섞여 있을 수 있다.
+들리는 그대로 받아 적어 대본을 만들어라.
+- 목소리로 화자를 구분해 "화자 1", "화자 2"처럼 번호를 붙인다. 같은 사람은 끝까지 같은 번호를 쓴다.
+${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 분명할 때만 그 이름을 쓰고, 조금이라도 불확실하면 번호를 쓴다.\n` : ""}- 영어로 말한 부분은 영어 그대로 적는다. 번역하지 않는다.
+- 한 줄 형식: [mm:ss] 화자 1: 말한 내용   (1시간이 넘으면 [h:mm:ss])
+- 화자가 바뀌거나 30초쯤 지나면 줄을 바꾼다. 시각은 녹음 시작부터의 시간이다.
+- 알아들을 수 없는 부분은 (안 들림)으로 쓰고 추측해서 채우지 않는다. 요약하거나 다듬지 않는다. 말버릇(음, 어)은 빼도 된다.
+- 대본 말고 다른 말은 쓰지 않는다.`;
+  let part;
+  if (blob.size <= 14e6) { prog("녹음 보내는 중…"); part = { inlineData: { mimeType: mime, data: await b64(blob) } }; }
+  else { const f = await gemUpload(blob, mime, prog); part = { fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }; }
+  prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CFG.model}:generateContent`, {
+    method: "POST", signal: opt.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.apiKey },
+    body: JSON.stringify({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); throw Object.assign(new Error(r.status === 429 ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "대본을 만들지 못했습니다: " + m.slice(0, 160)), { code: r.status === 429 ? "rate_limited" : "error" }); }
+  const c = (j.candidates && j.candidates[0]) || {};
+  const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("").replace(/^```\w*\s*|```\s*$/g, "").trim();
+  if (!text) throw new Error("AI가 대본을 돌려주지 않았습니다");
+  return { text, truncated: c.finishReason === "MAX_TOKENS" };
+};
 function saveFile(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
 async function checkLeftovers() {
   const list = (await bk.all()).filter((s) => s.id !== REC.sid);
@@ -490,8 +558,9 @@ const DICT = (() => {
       if (st.r !== r) return; st.r = null;
       if (!st.want || !st.cap) return;
       if (Date.now() - st.lastStart < 1500) st.fails++; else st.fails = 0;
-      if (st.fails > 6) { st.cap = false; UI.note("자막이 자꾸 끊겨 자막을 껐습니다. 녹음은 계속됩니다", 6000); return; }
-      setTimeout(() => { if (st.want && !st.r && !document.hidden) { st.lastStart = Date.now(); try { srStart(); } catch {} } }, document.hidden ? 0 : 250);
+      let wait = document.hidden ? 0 : 250;
+      if (st.fails > 6) { st.fails = 0; wait = 3000; }
+      setTimeout(() => { if (st.want && !st.r && !document.hidden) { st.lastStart = Date.now(); try { srStart(); } catch {} } }, wait);
     };
     st.lastStart = Date.now();
     try { r.start(); } catch { st.r = null; }

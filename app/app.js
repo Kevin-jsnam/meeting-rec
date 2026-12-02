@@ -2345,6 +2345,7 @@ function endLive(reason, msg) {
   if (M.id === LV.mid) { clearTimeout(LV.save); flushTx(); drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); micState(); }
   if (reason === "left") return;
   if (LV.src === "rec") { toast(msg || "녹음이 끝났습니다. 자막을 대본 칸에 저장했습니다. 정식 대본이 오면 ‘고치기’로 바꿔 넣으세요", 4500); return; }
+  if (!msg && reason === "stopped") { toast("녹음을 마쳤습니다. 드라이브에 올린 뒤 대본 칸의 ‘정식 대본 만들기’로 화자별 대본을 만들 수 있습니다", 5000); return; }
   toast(msg || (reason === "hidden" ? "화면을 벗어나 녹음이 멈췄습니다" : "녹음을 마쳤습니다. 자막은 대본 칸에 저장했고, 녹음 파일은 구글 드라이브에 올립니다"), 4000);
 }
 /* 녹음 페이지(다른 탭)에서 오는 실시간 자막 → 이 회의의 대본 칸에 바로 적기 */
@@ -2467,7 +2468,8 @@ function togglePanel(open) {
 function drawPanel() {
   const P = M.dom && M.dom.panel; if (!P) return;
   if (!M.panel) { P.replaceChildren(); return; }
-  const head = h("div", { class: "tp-h" }, h("b", {}, "대본"), h("span", { class: "grow" }),
+  const head = h("div", { class: "tp-h" }, h("b", {}, "대본"), TX.st && TX.mid === M.id ? h("span", { class: "tx-st", style: "margin-left:8px;font-size:12px;color:var(--fg2)" }, TX.st) : null, h("span", { class: "grow" }),
+    canTranscribe() ? h("button", { type: "button", class: "lnk", disabled: TX.busy, onclick: makeTranscript }, "정식 대본 만들기") : null,
     M.tx && !M.txEdit && canWrite && !liveHere() ? h("button", { type: "button", class: "lnk", onclick: () => { M.txEdit = true; drawPanel(); } }, "고치기") : null,
     h("button", { type: "button", class: "lnk", onclick: () => togglePanel(false) }, "숨기기"));
   if ((M.txEdit || !M.tx) && !liveHere()) {
@@ -2497,6 +2499,24 @@ function drawPanel() {
   if (liveHere()) { if (!turns.length) list.replaceChildren(h("p", { class: "hint", style: "padding:12px" }, "말하면 여기에 한 문장씩 적힙니다. 누가 말하는지 위에서 고르면 이름이 붙습니다.")); list.append(h("div", { class: "turn2 part" }, h("span", { class: "th" }, h("b", {}, LV.who || "발언"), h("span", { class: "ts" }, clock(Date.now() - LV.t0))), h("span", { class: "say lv-partial" }, LV.partial))); setTimeout(() => { list.scrollTop = list.scrollHeight; }, 0); }
   P.replaceChildren(...[head, liveBar(), sumBox(), liveHere() ? null : q,
     liveHere() ? null : rename, list].filter(Boolean));
+}
+/* 녹음 파일 → Gemini → 화자별 정식 대본 */
+const TX = { busy: false, mid: null, st: "" };
+const canTranscribe = () => !!(M.id && canWrite && !liveHere() && window.MNW && MNW.transcribe && MNW.hasAudio && MNW.hasAudio(M.id));
+window.addEventListener("mnw-audio", (e) => { if (e.detail && e.detail.mid === M.id) drawPanel(); });
+async function makeTranscript() {
+  if (TX.busy || !M.id) return;
+  if (M.tx.trim() && !confirm("녹음을 다시 듣고 화자별 정식 대본을 만듭니다.\n지금 대본 칸의 실시간 자막은 새 대본으로 바뀝니다. 진행할까요?")) return;
+  const mid = M.id; TX.busy = true; TX.mid = mid; TX.st = "준비 중…"; drawPanel();
+  const prog = (t) => { TX.st = t; if (M.id === mid) { const el = M.dom && M.dom.panel && M.dom.panel.querySelector(".tx-st"); if (el) el.textContent = t; } };
+  try {
+    const r = await MNW.transcribe(mid, { people: (M.id === mid ? M.data.people : []), onProgress: prog });
+    if (M.id !== mid) { await db.doc("transcripts/" + mid).set({ text: r.text.slice(0, MAX_TX), truncated: r.text.length > MAX_TX }); await db.doc("meetings/" + mid).update({ hasTranscript: true, txStatus: "done", updatedAt: Date.now() }); toast("정식 대본을 만들어 저장했습니다"); return; }
+    M.tx = r.text; M.txEdit = false; await flushTx();
+    toast(r.truncated ? "대본이 길어 앞부분까지만 만들었습니다. 나머지는 ‘고치기’로 붙여 주세요" : "화자별 정식 대본을 넣었습니다. ‘화자 이름 바꾸기’로 이름을 붙이세요", 5000);
+  } catch (e) {
+    if (!(e && e.code === "cancel")) toast((e && e.message) || "대본을 만들지 못했습니다", 6000);
+  } finally { TX.busy = false; TX.st = ""; if (M.id === mid) { drawPanel(); patchMeeting(S.meetings.find(x => x.id === mid)); } }
 }
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
 function renameSpeaker(old, nw) {
