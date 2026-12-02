@@ -12,7 +12,7 @@ const CFG = Object.assign({
 }, window.MNW_CFG || {});
 const SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
 // AI(Gemini)는 API 키 없이 로그인 토큰으로 부른다. 요금은 회사 GCP 프로젝트로 청구
-const GEN = "https://www.googleapis.com/auth/cloud-platform";
+const GEN = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever";
 const GEN_PROJECT = "theconst-meeting-notes";
 const BIG = new Set(["photos", "inks", "transcripts"]); // 문서마다 파일 하나
 const LS = {
@@ -127,8 +127,8 @@ function authDone(r) {
       AUTH.tok = ""; AUTH.exp = 0; LS.set("mnw.tok", null); LS.set("mnw.exp", null); LS.set("mnw.consented", null); ws.forEach((w) => w.no(Object.assign(new Error("구글 드라이브 권한에 체크하지 않아 저장할 수 없습니다. 다시 로그인하면서 드라이브 항목을 체크해 주세요."), { code: "scope" }))); return; }
     AUTH.tok = r.access_token; AUTH.exp = Date.now() + (+r.expires_in || 3600) * 1000;
     LS.set("mnw.tok", AUTH.tok); LS.set("mnw.exp", String(AUTH.exp));
-    let gen = false; try { gen = google.accounts.oauth2.hasGrantedAllScopes(r, GEN); } catch {}
-    LS.set("mnw.gen", gen ? "1" : null);
+    let gen = false; try { gen = google.accounts.oauth2.hasGrantedAllScopes(r, ...GEN.split(" ")); } catch {}
+    LS.set("mnw.gen2", gen ? "1" : null);
     ws.forEach((w) => w.ok(AUTH.tok));
   } else ws.forEach((w) => w.no(Object.assign(new Error((r && (r.error_description || r.error)) || "로그인이 취소됐습니다."), { code: r && r.error })));
 }
@@ -276,9 +276,9 @@ W.SYNC = SYNC;
 /* ================= Gemini (sample) ================= */
 const aiOn = () => LS.get("mnw.ai") === "1";
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
-W.aiReady = () => aiOn() && !!LS.get("mnw.gen");
+W.aiReady = () => aiOn() && !!LS.get("mnw.gen2");
 async function genAuth() {
-  if (!LS.get("mnw.gen")) { const m = "AI 사용 동의가 필요합니다. 계정 메뉴에서 ‘AI 정리·요약’을 껐다가 다시 켜 주세요"; try { UI.note(m, 6000); } catch {} throw Object.assign(new Error(m), { code: "not_granted" }); }
+  if (!LS.get("mnw.gen2")) { const m = "AI 사용 동의가 필요합니다. 계정 메뉴에서 ‘AI 정리·요약’을 껐다가 다시 켜 주세요"; try { UI.note(m, 6000); } catch {} throw Object.assign(new Error(m), { code: "not_granted" }); }
   if (!tokValid()) await getToken(false);
   return { Authorization: "Bearer " + AUTH.tok, "x-goog-user-project": GEN_PROJECT };
 }
@@ -301,6 +301,7 @@ async function gem(input, opts = {}, json = false) {
   if (!r.ok) {
     const m = (j.error && j.error.message) || ("HTTP " + r.status);
     const code = r.status === 429 ? "rate_limited" : (r.status === 403 || r.status === 400 || r.status === 401) ? "not_granted" : "error";
+    if (/scope/i.test(m)) { LS.set("mnw.gen2", null); UI.note("AI 권한을 다시 받아야 합니다. 계정 메뉴에서 ‘AI 정리·요약’을 껐다가 다시 켜 주세요", 7000); throw Object.assign(new Error(m), { code }); }
     UI.note(code === "rate_limited" ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "AI(Gemini)를 쓰지 못했습니다: " + m.slice(0, 120));
     throw Object.assign(new Error(m), { code });
   }
@@ -339,7 +340,8 @@ function pickMime() {
 async function wake() { try { if ("wakeLock" in navigator && !REC.lock && REC.st === "rec") { REC.lock = await navigator.wakeLock.request("screen"); REC.lock.addEventListener("release", () => { REC.lock = null; }); } } catch {} }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && REC.st === "rec") wake(); });
 const safeName = (s) => String(s || "회의").replace(/[\\/:*?"<>|\n\r\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "회의";
-const recName = (s) => `${s.d}${s.tm ? " " + s.tm.replace(":", "") : ""} ${safeName(s.title)}.${s.ext}`;
+const recBase = (s) => { const m = (s.mid && live("meetings/" + s.mid)) || {}; return `${safeName(m.title || s.title)} ${s.d}${s.tm ? " " + s.tm.replace(":", "") : ""}`; };
+const recName = (s) => `${s.fname || recBase(s)}.${s.ext}`;
 // 반드시 클릭 직후 동기적으로 호출 (아이패드: 사용자 동작 안에서 오디오 시작)
 function recStart(meta, onLost) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return Promise.reject(Object.assign(new Error("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬·엣지를 써 주세요."), { code: "unsupported" }));
@@ -380,11 +382,19 @@ function recStop() {
       const blob = new Blob(REC.chunks, { type: REC.mime.split(";")[0] });
       REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; UI.rec();
       W.lastBlob = blob; W.lastBlobMid = s.mid || "";
-      upAudio(s, blob);
+      try { window.dispatchEvent(new CustomEvent("mnw-audio", { detail: { mid: s.mid || "" } })); } catch {}
+      setTimeout(() => askSave(s, blob), 400);
       ok(blob);
     };
     try { REC.rec.stop(); } catch { REC.rec.onstop(); }
   });
+}
+function askSave(s, blob) {
+  const min = Math.max(1, Math.round((s.dur || 0) / 60000));
+  const name = prompt(`녹음(약 ${min}분)을 구글 드라이브에 저장할까요?\n\n저장하려면 파일 이름을 확인하고 ‘확인’,\n저장하지 않으려면 ‘취소’를 누르세요.\n(저장하지 않아도 이 화면을 닫기 전까지는 ‘정식 대본 만들기’를 쓸 수 있습니다)`, recBase(s));
+  if (name === null) { bk.drop(s.id); UI.note("녹음 파일은 저장하지 않았습니다", 4000); return; }
+  s.fname = safeName(name.replace(/\.(m4a|webm|mp4)$/i, "")) || recBase(s);
+  upAudio(s, blob);
 }
 W.recState = () => REC.st;
 // 상단 녹음 버튼의 소리 막대(7개)와 경과 시간
@@ -694,9 +704,9 @@ const UI = (() => {
     const p = AUTH.prof || {}, rf = recFolder(), [c, t] = syncText();
     const row = (label, val, on, cls = "") => el("button", { type: "button", class: "it " + cls, onclick: on }, el("span", { class: "lb" }, label), val != null ? el("small", { class: c && cls.includes("sync") ? c : "" }, val) : null);
     const ai = el("input", { type: "checkbox", role: "switch", "aria-label": "AI 정리·요약", onchange: (e) => { LS.set("mnw.ai", e.target.checked ? "1" : null);
-      if (e.target.checked && !LS.get("mnw.gen")) {
+      if (e.target.checked && !LS.get("mnw.gen2")) {
         note("Google 동의 화면에서 허용해 주세요 (AI 요금은 회사 GCP 프로젝트로 청구)", 8000);
-        getToken(true, true).then(() => { if (!LS.get("mnw.gen")) LS.set("mnw.ai", null); note(LS.get("mnw.gen") ? "AI를 켰습니다" : "AI 권한에 동의하지 않아 AI를 켜지 못했습니다", 3500); setTimeout(() => location.reload(), 1200); },
+        getToken(true, true).then(() => { if (!LS.get("mnw.gen2")) LS.set("mnw.ai", null); note(LS.get("mnw.gen2") ? "AI를 켰습니다" : "AI 권한에 동의하지 않아 AI를 켜지 못했습니다", 3500); setTimeout(() => location.reload(), 1200); },
           (er) => { LS.set("mnw.ai", null); note((er && er.message) || "AI를 켜지 못했습니다", 5000); setTimeout(() => location.reload(), 2500); });
         return;
       }
