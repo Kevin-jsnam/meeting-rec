@@ -118,10 +118,12 @@ function gisLoad() {
 function authDone(r) {
   const ws = AUTH.waiters.splice(0);
   if (r && r.access_token) {
+    let okScope = true; try { okScope = google.accounts.oauth2.hasGrantedAllScopes(r, "https://www.googleapis.com/auth/drive.file"); } catch {}
+    if (!okScope) {
+      try { google.accounts.oauth2.revoke(r.access_token, () => {}); } catch {}
+      AUTH.tok = ""; AUTH.exp = 0; LS.set("mnw.tok", null); LS.set("mnw.exp", null); LS.set("mnw.consented", null); ws.forEach((w) => w.no(Object.assign(new Error("구글 드라이브 권한에 체크하지 않아 저장할 수 없습니다. 다시 로그인하면서 드라이브 항목을 체크해 주세요."), { code: "scope" }))); return; }
     AUTH.tok = r.access_token; AUTH.exp = Date.now() + (+r.expires_in || 3600) * 1000;
     LS.set("mnw.tok", AUTH.tok); LS.set("mnw.exp", String(AUTH.exp));
-    let okScope = true; try { okScope = google.accounts.oauth2.hasGrantedAllScopes(r, "https://www.googleapis.com/auth/drive.file"); } catch {}
-    if (!okScope) { ws.forEach((w) => w.no(Object.assign(new Error("구글 드라이브 권한에 체크하지 않아 저장할 수 없습니다. 다시 로그인하면서 드라이브 항목을 체크해 주세요."), { code: "scope" }))); return; }
     ws.forEach((w) => w.ok(AUTH.tok));
   } else ws.forEach((w) => w.no(Object.assign(new Error((r && (r.error_description || r.error)) || "로그인이 취소됐습니다."), { code: r && r.error })));
 }
