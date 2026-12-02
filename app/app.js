@@ -2506,6 +2506,7 @@ const canTranscribe = () => !!(M.id && canWrite && !liveHere() && window.MNW && 
 window.addEventListener("mnw-audio", (e) => { if (e.detail && e.detail.mid === M.id) drawPanel(); });
 async function makeTranscript() {
   if (TX.busy || !M.id) return;
+  if (MNW.aiReady && !MNW.aiReady()) { toast("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요. 켤 때 Google 동의 화면이 뜹니다", 6000); return; }
   if (M.tx.trim() && !confirm("녹음을 다시 듣고 화자별 정식 대본을 만듭니다.\n지금 대본 칸의 실시간 자막은 새 대본으로 바뀝니다. 진행할까요?")) return;
   const mid = M.id; TX.busy = true; TX.mid = mid; TX.st = "준비 중…"; drawPanel();
   const prog = (t) => { TX.st = t; if (M.id === mid) { const el = M.dom && M.dom.panel && M.dom.panel.querySelector(".tx-st"); if (el) el.textContent = t; } };

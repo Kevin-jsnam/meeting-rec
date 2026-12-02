@@ -11,6 +11,9 @@ const CFG = Object.assign({
   recFolder: "MEETING_INBOX",
 }, window.MNW_CFG || {});
 const SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
+// AI(Gemini)는 API 키 없이 로그인 토큰으로 부른다. 요금은 회사 GCP 프로젝트로 청구
+const GEN = "https://www.googleapis.com/auth/cloud-platform";
+const GEN_PROJECT = "theconst-meeting-notes";
 const BIG = new Set(["photos", "inks", "transcripts"]); // 문서마다 파일 하나
 const LS = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -124,6 +127,8 @@ function authDone(r) {
       AUTH.tok = ""; AUTH.exp = 0; LS.set("mnw.tok", null); LS.set("mnw.exp", null); LS.set("mnw.consented", null); ws.forEach((w) => w.no(Object.assign(new Error("구글 드라이브 권한에 체크하지 않아 저장할 수 없습니다. 다시 로그인하면서 드라이브 항목을 체크해 주세요."), { code: "scope" }))); return; }
     AUTH.tok = r.access_token; AUTH.exp = Date.now() + (+r.expires_in || 3600) * 1000;
     LS.set("mnw.tok", AUTH.tok); LS.set("mnw.exp", String(AUTH.exp));
+    let gen = false; try { gen = google.accounts.oauth2.hasGrantedAllScopes(r, GEN); } catch {}
+    LS.set("mnw.gen", gen ? "1" : null);
     ws.forEach((w) => w.ok(AUTH.tok));
   } else ws.forEach((w) => w.no(Object.assign(new Error((r && (r.error_description || r.error)) || "로그인이 취소됐습니다."), { code: r && r.error })));
 }
@@ -135,12 +140,12 @@ function authFail(e) {
 const tokValid = () => AUTH.tok && Date.now() < AUTH.exp - 90000;
 // interactive=true: 사용자가 누른 직후(팝업 허용). false: 조용히 시도
 // 버튼 클릭 안에서 바로 팝업을 열도록 동기적으로 요청한다 (사파리 팝업 차단 대비)
-function getToken(interactive) {
-  if (tokValid()) return Promise.resolve(AUTH.tok);
+function getToken(interactive, force) {
+  if (!force && tokValid()) return Promise.resolve(AUTH.tok);
   const go = () => new Promise((ok, no) => {
     AUTH.waiters.push({ ok, no });
     const hint = AUTH.prof && AUTH.prof.email;
-    try { AUTH.tc.requestAccessToken({ prompt: interactive && !LS.get("mnw.consented") ? "consent" : "", login_hint: hint || undefined, hint: hint || undefined }); }
+    try { AUTH.tc.requestAccessToken({ scope: aiOn() ? SCOPE + " " + GEN : SCOPE, prompt: interactive && (force || !LS.get("mnw.consented")) ? "consent" : "", login_hint: hint || undefined, hint: hint || undefined }); }
     catch (e) { authFail({ type: e && e.message }); }
     if (!interactive) setTimeout(() => { const i = AUTH.waiters.findIndex((w) => w.ok === ok); if (i >= 0) { AUTH.waiters.splice(i, 1); no(Object.assign(new Error("드라이브 연결이 필요합니다"), { code: "need_click" })); } }, 15000);
   });
@@ -271,8 +276,15 @@ W.SYNC = SYNC;
 /* ================= Gemini (sample) ================= */
 const aiOn = () => LS.get("mnw.ai") === "1";
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+W.aiReady = () => aiOn() && !!LS.get("mnw.gen");
+async function genAuth() {
+  if (!LS.get("mnw.gen")) { const m = "AI 사용 동의가 필요합니다. 계정 메뉴에서 ‘AI 정리·요약’을 껐다가 다시 켜 주세요"; try { UI.note(m, 6000); } catch {} throw Object.assign(new Error(m), { code: "not_granted" }); }
+  if (!tokValid()) await getToken(false);
+  return { Authorization: "Bearer " + AUTH.tok, "x-goog-user-project": GEN_PROJECT };
+}
 async function gem(input, opts = {}, json = false) {
   if (!aiOn()) throw Object.assign(new Error("AI가 꺼져 있습니다"), { code: "not_granted" });
+  const GA = await genAuth();
   const contents = typeof input === "string" ? [{ role: "user", parts: [{ text: input }] }]
     : (input || []).map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
   if (opts.images && opts.images.length) { const last = contents[contents.length - 1]; for (const im of opts.images.slice(0, 8)) { try { last.parts.push({ inlineData: { mimeType: im.type || "image/png", data: await b64(im) } }); } catch {} } }
@@ -281,7 +293,7 @@ async function gem(input, opts = {}, json = false) {
   let r;
   try {
     r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CFG.model}:generateContent`, {
-      method: "POST", signal: opts.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.apiKey },
+      method: "POST", signal: opts.signal, headers: { "Content-Type": "application/json", ...GA },
       body: JSON.stringify({ contents, generationConfig: gc }),
     });
   } catch (e) { if (e && e.name === "AbortError") throw Object.assign(new Error("취소"), { code: "aborted" }); throw Object.assign(new Error("인터넷 연결을 확인해 주세요"), { code: "network" }); }
@@ -468,8 +480,9 @@ async function audioFor(mid) {
 }
 const gemMime = (t) => { t = String(t || "").split(";")[0]; return t === "audio/webm" ? "video/webm" : t === "audio/mp4" || t === "audio/x-m4a" ? "audio/mp4" : (t || "audio/mp4"); };
 async function gemUpload(blob, mime, prog) {
+  const GA = await genAuth();
   const base = "https://generativelanguage.googleapis.com";
-  const s = await fetch(base + "/upload/v1beta/files", { method: "POST", headers: { "x-goog-api-key": CFG.apiKey, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(blob.size), "X-Goog-Upload-Header-Content-Type": mime, "Content-Type": "application/json" }, body: JSON.stringify({ file: { display_name: "meeting-audio" } }) });
+  const s = await fetch(base + "/upload/v1beta/files", { method: "POST", headers: { ...GA, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(blob.size), "X-Goog-Upload-Header-Content-Type": mime, "Content-Type": "application/json" }, body: JSON.stringify({ file: { display_name: "meeting-audio" } }) });
   const url = s.ok && s.headers.get("x-goog-upload-url");
   if (!url) throw Object.assign(new Error("녹음을 AI로 보내지 못했습니다 (" + s.status + ")"), { code: "upload" });
   const f = await new Promise((ok, no) => {
@@ -483,17 +496,15 @@ async function gemUpload(blob, mime, prog) {
   let file = f;
   for (let i = 0; file.state === "PROCESSING" && i < 120; i++) {
     prog("AI가 녹음을 여는 중…"); await new Promise((r) => setTimeout(r, 3000));
-    file = await fetch(base + "/v1beta/" + file.name, { headers: { "x-goog-api-key": CFG.apiKey } }).then((r) => r.json());
+    file = await fetch(base + "/v1beta/" + file.name, { headers: { ...GA } }).then((r) => r.json());
   }
   if (file.state && file.state !== "ACTIVE") throw new Error("AI가 녹음 파일을 열지 못했습니다");
   return file;
 }
 W.transcribe = async function transcribe(mid, opt = {}) {
   const prog = opt.onProgress || (() => {});
-  if (!aiOn()) {
-    if (!confirm("녹음 음성을 Google Gemini로 보내 화자별 대본을 만듭니다.\n(회사 유료 프로젝트라 학습에는 쓰이지 않습니다)\n\nAI를 켜고 진행할까요?")) throw Object.assign(new Error("취소"), { code: "cancel" });
-    LS.set("mnw.ai", "1");
-  }
+  if (!W.aiReady()) throw Object.assign(new Error("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요. 켤 때 Google 동의 화면이 뜹니다"), { code: "need_ai" });
+  const GA = await genAuth();
   prog("녹음 불러오는 중…");
   const blob = await audioFor(mid);
   const mime = gemMime(blob.type);
@@ -511,7 +522,7 @@ ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 �
   else { const f = await gemUpload(blob, mime, prog); part = { fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }; }
   prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CFG.model}:generateContent`, {
-    method: "POST", signal: opt.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": CFG.apiKey },
+    method: "POST", signal: opt.signal, headers: { "Content-Type": "application/json", ...GA },
     body: JSON.stringify({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } }),
   });
   const j = await r.json().catch(() => ({}));
@@ -682,7 +693,14 @@ const UI = (() => {
     if (!menu) return;
     const p = AUTH.prof || {}, rf = recFolder(), [c, t] = syncText();
     const row = (label, val, on, cls = "") => el("button", { type: "button", class: "it " + cls, onclick: on }, el("span", { class: "lb" }, label), val != null ? el("small", { class: c && cls.includes("sync") ? c : "" }, val) : null);
-    const ai = el("input", { type: "checkbox", role: "switch", "aria-label": "AI 정리·요약", onchange: (e) => { LS.set("mnw.ai", e.target.checked ? "1" : null); note(e.target.checked ? "AI를 켰습니다. 새로고침하면 적용됩니다" : "AI를 껐습니다. 새로고침하면 적용됩니다", 3500); setTimeout(() => location.reload(), 1200); } });
+    const ai = el("input", { type: "checkbox", role: "switch", "aria-label": "AI 정리·요약", onchange: (e) => { LS.set("mnw.ai", e.target.checked ? "1" : null);
+      if (e.target.checked && !LS.get("mnw.gen")) {
+        note("Google 동의 화면에서 허용해 주세요 (AI 요금은 회사 GCP 프로젝트로 청구)", 8000);
+        getToken(true, true).then(() => { if (!LS.get("mnw.gen")) LS.set("mnw.ai", null); note(LS.get("mnw.gen") ? "AI를 켰습니다" : "AI 권한에 동의하지 않아 AI를 켜지 못했습니다", 3500); setTimeout(() => location.reload(), 1200); },
+          (er) => { LS.set("mnw.ai", null); note((er && er.message) || "AI를 켜지 못했습니다", 5000); setTimeout(() => location.reload(), 2500); });
+        return;
+      }
+      note(e.target.checked ? "AI를 켰습니다. 새로고침하면 적용됩니다" : "AI를 껐습니다. 새로고침하면 적용됩니다", 3500); setTimeout(() => location.reload(), 1200); } });
     ai.checked = aiOn();
     menu.replaceChildren(
       el("div", { class: "who" }, el("b", {}, p.name || "로그인 안 됨"), el("span", {}, p.email || "")),
