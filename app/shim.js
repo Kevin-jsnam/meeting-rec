@@ -283,18 +283,24 @@ async function genAuth() {
   return { Authorization: "Bearer " + AUTH.tok, "x-goog-user-project": GEN_PROJECT };
 }
 // 모델이 단종되면 Google이 알려 주는 새 모델 이름으로 바꿔 다시 부른다. 생각(thinking) 설정을 거절하면 빼고 다시 부른다.
-const gemModel = () => LS.get("mnw.model") || CFG.model;
-async function gemPost(body, signal, GA) {
-  for (let i = 0; i < 3; i++) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${gemModel()}:generateContent`, {
+// 정식 대본·정리는 Pro, 실시간 요약은 Flash. 단종되면 Google 안내 이름 → *-latest 순으로 바꾼다
+const PRO_MODEL = "gemini-3.5-pro";
+const gemModelOf = (pro) => pro ? (LS.get("mnw.modelPro") || PRO_MODEL) : (LS.get("mnw.model") || CFG.model);
+const gemModel = () => gemModelOf(false);
+async function gemPost(body, signal, GA, pro) {
+  const KEY = pro ? "mnw.modelPro" : "mnw.model", LATEST = pro ? "gemini-pro-latest" : "gemini-flash-latest";
+  const cur = () => gemModelOf(pro);
+  if (pro && body.generationConfig) delete body.generationConfig.thinkingConfig;
+  for (let i = 0; i < 4; i++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cur()}:generateContent`, {
       method: "POST", signal, headers: { "Content-Type": "application/json", ...GA }, body: JSON.stringify(body),
     });
     const j = await r.json().catch(() => ({}));
     if (r.ok) return { r, j };
     const m = (j.error && j.error.message) || "";
     const nm = m.match(/use (?:models\/)?(gemini-[\w.\-]*\w)/i);
-    if (nm && nm[1] !== gemModel() && /no longer available|deprecated|not found|retired/i.test(m)) { LS.set("mnw.model", nm[1]); continue; }
-    if (/not found|no longer available/i.test(m) && gemModel() !== "gemini-flash-latest") { LS.set("mnw.model", "gemini-flash-latest"); continue; }
+    if (nm && nm[1] !== cur() && /no longer available|deprecated|not found|retired/i.test(m)) { LS.set(KEY, nm[1]); continue; }
+    if (/not found|no longer available|not supported/i.test(m) && cur() !== LATEST) { LS.set(KEY, LATEST); continue; }
     if (/thinking/i.test(m) && body.generationConfig && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; continue; }
     return { r, j };
   }
@@ -306,11 +312,12 @@ async function gem(input, opts = {}, json = false) {
   const contents = typeof input === "string" ? [{ role: "user", parts: [{ text: input }] }]
     : (input || []).map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
   if (opts.images && opts.images.length) { const last = contents[contents.length - 1]; for (const im of opts.images.slice(0, 8)) { try { last.parts.push({ inlineData: { mimeType: im.type || "image/png", data: await b64(im) } }); } catch {} } }
-  const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: opts.modelTier === "complex" ? 16384 : 8192, thinkingConfig: { thinkingBudget: 0 } };
+  const pro = opts.modelTier === "complex";
+  const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: pro ? 32768 : 8192, thinkingConfig: { thinkingBudget: 0 } };
   if (json) gc.responseMimeType = "application/json";
   let r, j;
   try {
-    ({ r, j } = await gemPost({ contents, generationConfig: gc }, opts.signal, GA));
+    ({ r, j } = await gemPost({ contents, generationConfig: gc }, opts.signal, GA, pro));
   } catch (e) { if (e && e.name === "AbortError") throw Object.assign(new Error("취소"), { code: "aborted" }); throw Object.assign(new Error("인터넷 연결을 확인해 주세요"), { code: "network" }); }
   if (!r.ok) {
     const m = (j.error && j.error.message) || ("HTTP " + r.status);
@@ -321,7 +328,7 @@ async function gem(input, opts = {}, json = false) {
   }
   const c = (j.candidates && j.candidates[0]) || {};
   const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("");
-  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: gemModel() };
+  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: gemModelOf(pro) };
   try { opts.onText && opts.onText({ text, delta: text }); } catch {}
   return out;
 }
@@ -345,7 +352,9 @@ const bk = {
   all: () => itx(["rsess"], "readonly", (t) => t.objectStore("rsess").getAll()).then((r) => r || []).catch(() => []),
   chunks: (sid) => itx(["rchunk"], "readonly", (t) => t.objectStore("rchunk").index("sid").getAll(IDBKeyRange.only(sid))).then((r) => (r || []).map((x) => x.data)).catch(() => []),
 };
-const REC = { st: "idle", rec: null, stream: null, ac: null, lock: null, chunks: [], mime: "", ext: "m4a", sid: "", meta: null, t0: 0 };
+const recElapsed = () => !REC.t0 ? 0 : Date.now() - REC.t0 - (REC.pausedMs || 0) - (REC.paused ? Date.now() - REC.pAt : 0);
+W.recPaused = () => !!REC.paused;
+const REC = { paused: false, pausedMs: 0, pAt: 0, st: "idle", rec: null, stream: null, ac: null, lock: null, chunks: [], mime: "", ext: "m4a", sid: "", meta: null, t0: 0 };
 function pickMime() {
   if (!window.MediaRecorder) return "";
   for (const m of ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} }
@@ -382,10 +391,10 @@ function recStart(meta, onLost) {
     }
     try { REC.rec = new MediaRecorder(recStream, REC.mime ? { mimeType: REC.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); } catch { REC.rec = new MediaRecorder(recStream); }
     REC.mime = REC.rec.mimeType || REC.mime || "audio/mp4"; REC.ext = /webm/.test(REC.mime) ? "webm" : "m4a";
-    REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now();
+    REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now(); REC.paused = false; REC.pausedMs = 0;
     REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
     bk.sess(REC.meta);
-    REC.rec.ondataavailable = (e) => { if (e.data && e.data.size) { REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = Date.now() - REC.t0; bk.sess(REC.meta); } };
+    REC.rec.ondataavailable = (e) => { if (e.data && e.data.size) { REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = recElapsed(); bk.sess(REC.meta); } };
     const lost = () => { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); };
     const relink = async () => {
       for (let i = 0; i < 4; i++) {
@@ -426,7 +435,7 @@ function recStop() {
       try { REC.stream.getTracks().forEach((t) => t.stop()); } catch {}
       try { REC.ac && REC.ac.close(); } catch {} REC.ac = null;
       try { REC.lock && REC.lock.release(); } catch {} REC.lock = null;
-      const s = { ...REC.meta, dur: Date.now() - REC.t0, done: true };
+      const s = { ...REC.meta, dur: recElapsed(), done: true }; REC.paused = false;
       bk.sess(s);
       const blob = new Blob(REC.chunks, { type: REC.mime.split(";")[0] });
       REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; UI.rec();
@@ -456,7 +465,8 @@ function meterLoop() {
     let v = 0;
     if (REC.an) { REC.an.getByteTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) { const x = (buf[i] - 128) / 128; sum += x * x; } v = Math.min(1, Math.sqrt(sum / buf.length) * 5); }
     hist.shift(); hist.push(v);
-    const sec = Math.floor((Date.now() - REC.t0) / 1000), tt = (sec >= 3600 ? Math.floor(sec / 3600) + ":" : "") + pad(Math.floor(sec / 60) % 60) + ":" + pad(sec % 60);
+    if (REC.paused) v = 0;
+    const sec = Math.floor(recElapsed() / 1000), tt = (sec >= 3600 ? Math.floor(sec / 3600) + ":" : "") + pad(Math.floor(sec / 60) % 60) + ":" + pad(sec % 60);
     document.querySelectorAll(".recbtn").forEach((b) => {
       const t = b.querySelector(".t"); if (t) t.textContent = tt;
       b.querySelectorAll(".wave i").forEach((i, k) => { i.style.height = Math.max(3, Math.round(3 + hist[k] * 11)) + "px"; });
@@ -583,14 +593,14 @@ ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 �
     prog("녹음 보내는 중…");
     const part = { inlineData: { mimeType: mime, data: await b64(blob) } };
     prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-    try { ({ r, j } = await gemPost(body(part), opt.signal, GA)); } catch (e) { if (e && e.name === "AbortError") throw e; r = null; }
+    try { ({ r, j } = await gemPost(body(part), opt.signal, GA, true)); } catch (e) { if (e && e.name === "AbortError") throw e; r = null; }
     const em = (r && j.error && j.error.message) || "";
     if (r && !r.ok && (r.status === 413 || /too large|exceed|payload|request size/i.test(em))) r = null;
   }
   if (!r) {
     const f = await gemUpload(blob, mime, prog);
     prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-    ({ r, j } = await gemPost(body({ fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }), opt.signal, GA));
+    ({ r, j } = await gemPost(body({ fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }), opt.signal, GA, true));
   }
   if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); throw Object.assign(new Error(r.status === 429 ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "대본을 만들지 못했습니다: " + m.slice(0, 160)), { code: r.status === 429 ? "rate_limited" : "error" }); }
   const c = (j.candidates && j.candidates[0]) || {};
@@ -633,16 +643,16 @@ const DICT = (() => {
     };
     r.onend = () => {
       if (st.r !== r) return; st.r = null;
-      if (!st.want || !st.cap) return;
+      if (!st.want || !st.cap || st.paused) return;
       if (Date.now() - st.lastStart < 1500) st.fails++; else st.fails = 0;
       let wait = document.hidden ? 0 : 250;
       if (st.fails > 6) { st.fails = 0; wait = 3000; }
-      setTimeout(() => { if (st.want && !st.r && !document.hidden) { st.lastStart = Date.now(); try { srStart(); } catch {} } }, wait);
+      setTimeout(() => { if (st.want && !st.paused && !st.r && !document.hidden) { st.lastStart = Date.now(); try { srStart(); } catch {} } }, wait);
     };
     st.lastStart = Date.now();
     try { r.start(); } catch { st.r = null; }
   }
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && st.want && !st.r) srStart(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && st.want && !st.paused && !st.r) srStart(); });
   return {
     onPartial(fn) { L.p.add(fn); return () => L.p.delete(fn); },
     onFinal(fn) { L.f.add(fn); return () => L.f.delete(fn); },
@@ -665,9 +675,24 @@ const DICT = (() => {
         throw e;
       });
     },
+    pause() {
+      if (!st.want || st.paused || REC.st !== "rec" || !REC.rec || REC.rec.state !== "recording") return false;
+      try { REC.rec.pause(); } catch { return false; }
+      REC.paused = true; REC.pAt = Date.now(); st.paused = true;
+      const r = st.r; st.r = null; try { r && r.stop(); } catch {}
+      emit(L.s, { state: "paused" }); return true;
+    },
+    resume() {
+      if (!st.paused) return false;
+      try { REC.rec && REC.rec.state === "paused" && REC.rec.resume(); } catch {}
+      if (REC.paused) { REC.pausedMs += Date.now() - REC.pAt; REC.paused = false; }
+      st.paused = false; st.fails = 0; srStart();
+      emit(L.s, { state: "listening" }); return true;
+    },
+    isPaused() { return !!st.paused; },
     async stop() {
       if (!st.want) return;
-      st.want = false;
+      st.want = false; st.paused = false;
       const r = st.r; st.r = null;
       if (r) { await new Promise((ok) => { const t = setTimeout(ok, 1500); r.onend = () => { clearTimeout(t); ok(); }; try { r.stop(); } catch { ok(); } }); }
       await recStop();

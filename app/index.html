@@ -791,6 +791,8 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .paper.mpaper.split { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; }
 .paper.mpaper.split > div:last-child { border-left: 1px solid var(--line); padding-left: 28px; position: sticky; top: 0; max-height: calc(100vh - 120px); overflow: auto; }
 @media (max-width: 1000px) { .paper.mpaper.split { grid-template-columns: minmax(0, 1fr); } .paper.mpaper.split > div:last-child { border-left: 0; padding-left: 0; position: static; max-height: none; border-top: 1px solid var(--line); padding-top: 16px; } }
+.tbtn.pauseb.on { color: var(--accent); }
+.recbtn.paused .r, .recbtn.paused .wave { animation: none !important; opacity: .35; }
 </style>
 </head>
 <body>
@@ -835,7 +837,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612031210"></script>
-<script src="app.js?v=202612031210"></script>
+<script src="shim.js?v=202612031240"></script>
+<script src="app.js?v=202612031240"></script>
 </body>
 </html>

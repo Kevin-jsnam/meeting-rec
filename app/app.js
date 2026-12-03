@@ -2105,6 +2105,7 @@ function renderMeeting(full) {
   const seg = h("div", { class: "seg", role: "group", "aria-label": "보기" });
   const txB = h("button", { class: "ib txb", type: "button", "aria-label": "대본", title: "대본 보기·숨기기", onclick: () => togglePanel() }, icon("i-tx"));
   const recB = REC_URL ? h("button", { class: "tbtn recgo", type: "button", title: "녹음 화면을 열거나, 이미 열려 있으면 그 화면으로 갑니다", onclick: openRecorder }, h("span", { class: "rdot" }), recLbl()) : null;
+  const pauseB = dict ? h("button", { class: "tbtn pauseb", type: "button", hidden: true, "aria-label": "일시정지", title: "녹음을 잠시 멈춥니다. 다시 누르면 이어서 녹음합니다", onclick: togglePause }, "일시정지") : null;
   const micB = dict ? h("button", { class: "tbtn mic recbtn", type: "button", "aria-label": "녹음 시작", disabled: !canWrite, title: "녹음하면서 말한 내용을 대본 칸에 자막으로 적습니다. 끝내면 녹음 파일을 구글 드라이브에 올립니다", onclick: toggleDictation },
     h("span", { class: "r" }), h("span", { class: "wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("i"))), h("span", { class: "t" }, "00:00"), h("span", { class: "lbl" }, "녹음")) : null;
   const penB = h("button", { class: "ib", type: "button", "aria-label": "펜슬로 쓰기", title: "펜슬로 쓰기", disabled: !canWrite, onclick: () => N.pen ? stopPen() : startPen() }, icon("i-pen"));
@@ -2117,12 +2118,12 @@ function renderMeeting(full) {
   scroll.append(paper);
   const panel = h("aside", { class: "tpanel", hidden: true });
   const wrap = h("div", { class: "mwrap" }, scroll, panel);
-  pane.replaceChildren(h("div", { class: "tb" }, backBtn(), seg, h("span", { class: "grow" }), state, recB, micB, txB, penB, camB, orgB, moreB), prog, wrap);
+  pane.replaceChildren(h("div", { class: "tb" }, backBtn(), seg, h("span", { class: "grow" }), state, recB, pauseB, micB, txB, penB, camB, orgB, moreB), prog, wrap);
   const form = h("div", { class: "mform" }), inkBox = h("div", { class: "ink", hidden: true }, h("span", { class: "lbl" }, "필기"));
   const repView = h("div", {});
   const noteView = h("div", {}, form, inkBox);
   paper.append(noteView, repView);
-  M.dom = { id: m.id, seg, txB, micB, state, form, panel, wrap };
+  M.dom = { id: m.id, seg, txB, micB, pauseB, state, form, panel, wrap };
   N.dom = { id: m.id, seg, penB, camB, orgB, prog, scroll, paper, inkBox, noteView, repView, ed: null, key: "" };
   buildForm();
   textOf(m).then(t => { if (M.id === m.id) { M.tx = m.hasTranscript ? t : ""; M.txSaved = M.tx; if (M.tx && !narrow()) { M.panel = true; } drawPanel(); patchMeeting(S.meetings.find(x => x.id === m.id) || m); } });
@@ -2318,9 +2319,18 @@ function bindDict() {
   });
   dict.onState(({ state, reason }) => { if (state === "idle" && LV.on && !LV.stopping) endLive(reason); });
 }
+function togglePause() {
+  if (!LV.on || LV.src !== "dict" || !dict || !dict.pause) return;
+  if (LV.paused) { if (dict.resume()) { LV.t0 += Date.now() - LV.pAt; LV.paused = false; toast("녹음을 이어서 합니다", 2000); } }
+  else if (dict.pause()) { LV.paused = true; LV.pAt = Date.now(); LV.partial = ""; toast("일시정지했습니다. 이 동안은 녹음되지 않습니다", 3000); }
+  micState(); drawPanel();
+}
 function micState() {
   const b = M.dom && M.dom.micB; if (!b) return;
   const on = liveHere() && LV.src !== "rec";
+  const pb = M.dom.pauseB;
+  if (pb) { pb.hidden = !on; pb.textContent = LV.paused ? "이어서 녹음" : "일시정지"; pb.setAttribute("aria-label", pb.textContent); pb.classList.toggle("on", !!LV.paused); }
+  b.classList.toggle("paused", on && !!LV.paused);
   b.classList.toggle("on", on); b.classList.toggle("live", on);
   b.setAttribute("aria-label", on ? "녹음 끝내기" : "녹음 시작"); b.title = on ? "누르면 녹음을 끝내고 드라이브에 올립니다" : "녹음하면서 자막을 대본 칸에 적습니다";
 }
@@ -2333,12 +2343,12 @@ function toggleDictation() {
   window.MN_META = { title: (M.data.title || "").trim() || "회의", date: M.data.date || todayStr(), time: M.data.time || "", mid: M.id };
   let p;
   try { p = dict.start(); } catch (e) { p = Promise.reject(e); }
-  LV.on = true; LV.stopping = false; LV.mid = M.id; LV.t0 = Date.now(); LV.partial = ""; LV.src = "dict"; TX.auto = null;
+  LV.on = true; LV.stopping = false; LV.paused = false; LV.mid = M.id; LV.t0 = Date.now(); LV.partial = ""; LV.src = "dict"; TX.auto = null;
   if (M.tx.trim()) { const d = new Date(); M.tx = M.tx.replace(/\s*$/, "\n") + `— 녹음 ${d.getHours()}시 ${d.getMinutes()}분 시작 —`; }
   M.txEdit = false; M.panel = true;
   if (RS.mid !== M.id) { RS.mid = M.id; RS.text = ""; RS.len = 0; RS.at = 0; RS.st = ""; }
   clearInterval(RS.timer); RS.timer = setInterval(recSumTick, 10000);
-  clearInterval(LV.timer); LV.timer = setInterval(() => { const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
+  clearInterval(LV.timer); LV.timer = setInterval(() => { if (LV.paused) return; const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
   drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); micState();
   Promise.resolve(p).catch((e) => {
     const code = e && e.code;
@@ -2373,7 +2383,7 @@ function recLiveStart(ms) {
   if (M.tx.trim()) { const d = new Date(); M.tx = M.tx.replace(/\s*$/, "\n") + `— 녹음 ${d.getHours()}시 ${d.getMinutes()}분 시작 —`; }
   if (RS.mid !== M.id) { RS.mid = M.id; RS.text = ""; RS.len = 0; RS.at = 0; RS.st = ""; }
   M.txEdit = false; M.panel = true;
-  clearInterval(LV.timer); LV.timer = setInterval(() => { const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
+  clearInterval(LV.timer); LV.timer = setInterval(() => { if (LV.paused) return; const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
   clearInterval(RS.timer); RS.timer = setInterval(recSumTick, 10000);
   drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); micState();
   return true;
