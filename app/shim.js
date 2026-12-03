@@ -6,7 +6,7 @@ const CFG = Object.assign({
   clientId: "176928336801-gt6a47af8kacast6dl5f98he2ok990tu.apps.googleusercontent.com",
   apiKey: "AIzaSyByGYCPKKRyFrKbntUEDCs82WdJ-Tc4EXM",
   appId: "176928336801",
-  model: "gemini-2.5-flash",
+  model: "gemini-3.5-flash",
   dataFolder: "회의록 데이터",
   recFolder: "MEETING_INBOX",
 }, window.MNW_CFG || {});
@@ -282,6 +282,24 @@ async function genAuth() {
   if (!tokValid()) await getToken(false);
   return { Authorization: "Bearer " + AUTH.tok, "x-goog-user-project": GEN_PROJECT };
 }
+// 모델이 단종되면 Google이 알려 주는 새 모델 이름으로 바꿔 다시 부른다. 생각(thinking) 설정을 거절하면 빼고 다시 부른다.
+const gemModel = () => LS.get("mnw.model") || CFG.model;
+async function gemPost(body, signal, GA) {
+  for (let i = 0; i < 3; i++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${gemModel()}:generateContent`, {
+      method: "POST", signal, headers: { "Content-Type": "application/json", ...GA }, body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) return { r, j };
+    const m = (j.error && j.error.message) || "";
+    const nm = m.match(/use (?:models\/)?(gemini-[\w.\-]*\w)/i);
+    if (nm && nm[1] !== gemModel() && /no longer available|deprecated|not found|retired/i.test(m)) { LS.set("mnw.model", nm[1]); continue; }
+    if (/not found|no longer available/i.test(m) && gemModel() !== "gemini-flash-latest") { LS.set("mnw.model", "gemini-flash-latest"); continue; }
+    if (/thinking/i.test(m) && body.generationConfig && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; continue; }
+    return { r, j };
+  }
+  return { r: { ok: false, status: 500 }, j: { error: { message: "AI 모델을 찾지 못했습니다" } } };
+}
 async function gem(input, opts = {}, json = false) {
   if (!aiOn()) throw Object.assign(new Error("AI가 꺼져 있습니다"), { code: "not_granted" });
   const GA = await genAuth();
@@ -290,14 +308,10 @@ async function gem(input, opts = {}, json = false) {
   if (opts.images && opts.images.length) { const last = contents[contents.length - 1]; for (const im of opts.images.slice(0, 8)) { try { last.parts.push({ inlineData: { mimeType: im.type || "image/png", data: await b64(im) } }); } catch {} } }
   const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: opts.modelTier === "complex" ? 16384 : 8192, thinkingConfig: { thinkingBudget: 0 } };
   if (json) gc.responseMimeType = "application/json";
-  let r;
+  let r, j;
   try {
-    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CFG.model}:generateContent`, {
-      method: "POST", signal: opts.signal, headers: { "Content-Type": "application/json", ...GA },
-      body: JSON.stringify({ contents, generationConfig: gc }),
-    });
+    ({ r, j } = await gemPost({ contents, generationConfig: gc }, opts.signal, GA));
   } catch (e) { if (e && e.name === "AbortError") throw Object.assign(new Error("취소"), { code: "aborted" }); throw Object.assign(new Error("인터넷 연결을 확인해 주세요"), { code: "network" }); }
-  const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const m = (j.error && j.error.message) || ("HTTP " + r.status);
     const code = r.status === 429 ? "rate_limited" : (r.status === 403 || r.status === 400 || r.status === 401) ? "not_granted" : "error";
@@ -307,7 +321,7 @@ async function gem(input, opts = {}, json = false) {
   }
   const c = (j.candidates && j.candidates[0]) || {};
   const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("");
-  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: CFG.model };
+  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: gemModel() };
   try { opts.onText && opts.onText({ text, delta: text }); } catch {}
   return out;
 }
@@ -531,11 +545,7 @@ ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 �
   if (blob.size <= 14e6) { prog("녹음 보내는 중…"); part = { inlineData: { mimeType: mime, data: await b64(blob) } }; }
   else { const f = await gemUpload(blob, mime, prog); part = { fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }; }
   prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CFG.model}:generateContent`, {
-    method: "POST", signal: opt.signal, headers: { "Content-Type": "application/json", ...GA },
-    body: JSON.stringify({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } }),
-  });
-  const j = await r.json().catch(() => ({}));
+  const { r, j } = await gemPost({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } }, opt.signal, GA);
   if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); throw Object.assign(new Error(r.status === 429 ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "대본을 만들지 못했습니다: " + m.slice(0, 160)), { code: r.status === 429 ? "rate_limited" : "error" }); }
   const c = (j.candidates && j.candidates[0]) || {};
   const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("").replace(/^```\w*\s*|```\s*$/g, "").trim();
