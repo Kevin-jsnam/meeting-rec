@@ -2318,7 +2318,7 @@ function toggleDictation() {
   window.MN_META = { title: (M.data.title || "").trim() || "회의", date: M.data.date || todayStr(), time: M.data.time || "", mid: M.id };
   let p;
   try { p = dict.start(); } catch (e) { p = Promise.reject(e); }
-  LV.on = true; LV.stopping = false; LV.mid = M.id; LV.t0 = Date.now(); LV.partial = ""; LV.src = "dict";
+  LV.on = true; LV.stopping = false; LV.mid = M.id; LV.t0 = Date.now(); LV.partial = ""; LV.src = "dict"; TX.auto = null;
   if (M.tx.trim()) { const d = new Date(); M.tx = M.tx.replace(/\s*$/, "\n") + `— 녹음 ${d.getHours()}시 ${d.getMinutes()}분 시작 —`; }
   M.txEdit = false; M.panel = true;
   if (RS.mid !== M.id) { RS.mid = M.id; RS.text = ""; RS.len = 0; RS.at = 0; RS.st = ""; }
@@ -2503,12 +2503,21 @@ function drawPanel() {
 /* 녹음 파일 → Gemini → 화자별 정식 대본 */
 const TX = { busy: false, mid: null, st: "" };
 const canTranscribe = () => !!(M.id && canWrite && !liveHere() && window.MNW && MNW.transcribe && MNW.hasAudio && MNW.hasAudio(M.id));
-window.addEventListener("mnw-audio", (e) => { if (e.detail && e.detail.mid === M.id) drawPanel(); });
-async function makeTranscript() {
+// 녹음이 끝나면 AI가 켜져 있을 때 정식 대본을 바로 만든다
+window.addEventListener("mnw-audio", (e) => {
+  if (!(e.detail && e.detail.mid === M.id)) return;
+  drawPanel();
+  const mid = M.id;
+  if (TX.auto === mid || !(MNW.aiReady && MNW.aiReady())) return;
+  TX.auto = mid;
+  setTimeout(() => { if (M.id === mid && canTranscribe() && !TX.busy) makeTranscript(true); }, 1500);
+});
+async function makeTranscript(auto) {
+  auto = auto === true;
   if (TX.busy || !M.id) return;
   if (MNW.aiReady && !MNW.aiReady()) { toast("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요. 켤 때 Google 동의 화면이 뜹니다", 6000); return; }
-  if (M.tx.trim() && !confirm("녹음을 다시 듣고 화자별 정식 대본을 만듭니다.\n지금 대본 칸의 실시간 자막은 새 대본으로 바뀝니다. 진행할까요?")) return;
-  const mid = M.id; TX.busy = true; TX.mid = mid; TX.st = "준비 중…"; drawPanel();
+  if (!auto && M.tx.trim() && !confirm("녹음을 다시 듣고 화자별 정식 대본을 만듭니다.\n지금 대본 칸의 실시간 자막은 새 대본으로 바뀝니다. 진행할까요?")) return;
+  const mid = M.id; TX.busy = true; TX.mid = mid; TX.st = auto ? "녹음이 끝나 정식 대본을 만드는 중…" : "준비 중…"; drawPanel();
   const prog = (t) => { TX.st = t; if (M.id === mid) { const el = M.dom && M.dom.panel && M.dom.panel.querySelector(".tx-st"); if (el) el.textContent = t; } };
   try {
     const r = await MNW.transcribe(mid, { people: (M.id === mid ? M.data.people : []), onProgress: prog });
@@ -2516,7 +2525,7 @@ async function makeTranscript() {
     M.tx = r.text; M.txEdit = false; await flushTx();
     toast(r.truncated ? "대본이 길어 앞부분까지만 만들었습니다. 나머지는 ‘고치기’로 붙여 주세요" : "화자별 정식 대본을 넣었습니다. ‘화자 이름 바꾸기’로 이름을 붙이세요", 5000);
   } catch (e) {
-    if (!(e && e.code === "cancel")) toast((e && e.message) || "대본을 만들지 못했습니다", 6000);
+    if (!(e && e.code === "cancel")) toast(((e && e.message) || "대본을 만들지 못했습니다") + (auto ? " (자막은 그대로 두었습니다. ‘정식 대본 만들기’로 다시 해 보세요)" : ""), 12000);
   } finally { TX.busy = false; TX.st = ""; if (M.id === mid) { drawPanel(); patchMeeting(S.meetings.find(x => x.id === mid)); } }
 }
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
