@@ -367,13 +367,48 @@ function recStart(meta, onLost) {
   return gum.then((stream) => {
     REC.stream = stream;
     REC.mime = pickMime();
-    try { REC.rec = new MediaRecorder(stream, REC.mime ? { mimeType: REC.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); } catch { REC.rec = new MediaRecorder(stream); }
+    let recStream = stream; REC.boost = false;
+    if (!isIOS && REC.ac && REC.ac.state === "running" && REC.ac.createMediaStreamDestination) {
+      try {
+        const g = REC.ac.createGain(); g.gain.value = 3;
+        const cp = REC.ac.createDynamicsCompressor(); cp.threshold.value = -30; cp.knee.value = 20; cp.ratio.value = 4; cp.attack.value = 0.005; cp.release.value = 0.25;
+        const mk = REC.ac.createGain(); mk.gain.value = 1.6;
+        const lim = REC.ac.createDynamicsCompressor(); lim.threshold.value = -6; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.1;
+        const dst = REC.ac.createMediaStreamDestination();
+        g.connect(cp); cp.connect(mk); mk.connect(lim); lim.connect(dst);
+        REC.src = REC.ac.createMediaStreamSource(stream); REC.src.connect(g); REC.inGain = g;
+        recStream = dst.stream; REC.boost = true;
+      } catch { recStream = stream; REC.boost = false; }
+    }
+    try { REC.rec = new MediaRecorder(recStream, REC.mime ? { mimeType: REC.mime, audioBitsPerSecond: 96000 } : { audioBitsPerSecond: 96000 }); } catch { REC.rec = new MediaRecorder(recStream); }
     REC.mime = REC.rec.mimeType || REC.mime || "audio/mp4"; REC.ext = /webm/.test(REC.mime) ? "webm" : "m4a";
     REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now();
     REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
     bk.sess(REC.meta);
     REC.rec.ondataavailable = (e) => { if (e.data && e.data.size) { REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = Date.now() - REC.t0; bk.sess(REC.meta); } };
-    stream.getAudioTracks().forEach((t) => t.addEventListener("ended", () => { if (REC.st === "rec") { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); } }));
+    const lost = () => { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); };
+    const relink = async () => {
+      for (let i = 0; i < 4; i++) {
+        if (REC.st !== "rec") return true;
+        try {
+          const ns = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+          if (REC.st !== "rec") { ns.getTracks().forEach((t) => t.stop()); return true; }
+          try { REC.src && REC.src.disconnect(); } catch {}
+          REC.src = REC.ac.createMediaStreamSource(ns); REC.src.connect(REC.inGain);
+          try { REC.an && REC.src.connect(REC.an); } catch {}
+          try { REC.stream.getTracks().forEach((t) => t.stop()); } catch {}
+          REC.stream = ns; hook(ns);
+          UI.note("마이크가 잠깐 끊겨 다시 연결했습니다. 녹음은 이어집니다", 5000);
+          return true;
+        } catch { await new Promise((r) => setTimeout(r, 1500)); }
+      }
+      return false;
+    };
+    const hook = (st) => st.getAudioTracks().forEach((t) => t.addEventListener("ended", () => {
+      if (REC.st !== "rec" || REC.stream !== st) return;
+      if (REC.boost) relink().then((ok) => { if (!ok && REC.st === "rec") lost(); }); else lost();
+    }));
+    hook(stream);
     try { if (REC.ac) { const src = REC.ac.createMediaStreamSource(stream); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 512; src.connect(REC.an); } } catch { REC.an = null; }
     REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec(); meterLoop();
     return true;
