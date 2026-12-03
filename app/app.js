@@ -62,6 +62,7 @@ const DEFAULT_RULES = `[답 먼저]
 const STYLES = [
   { k: "report", label: "보고서", hint: "요약 → 본문 → 결정 · 할 일 표. 그대로 보고에 올릴 수 있게", rule: "상사에게 그대로 올릴 수 있는 보고서 형식으로 정리한다. sections는 주제별 2~5개." },
   { k: "action", label: "실행 계획", hint: "할 일을 순서 · 선결 조건 · 기한 중심으로 쪼갬", rule: "실행 계획 중심으로 정리한다. sections는 실행 순서(선결 조건 → 단계 → 완료 기준)로 구성하고, actions를 빠짐없이 작게 쪼갠다." },
+  { k: "detail", label: "자세히", hint: "원문 내용을 최대한 살려 자세히. 세미나·강연·긴 회의용", rule: "원문 내용을 빠짐없이 자세히 정리한다. sections는 주제(세션·연사)별로 충분히 나누고(4~10개), points는 각 5~10개로 사례·숫자·고유명사·인용·방법론을 구체적으로 적는다. 요약하느라 디테일을 버리지 않는다. findings는 4~6개." },
   { k: "short", label: "짧게", hint: "핵심만. 메신저에 붙일 문안 포함", rule: "팀 공유용으로 짧게 정리한다. sections는 최대 2개, points는 각 2개 이내. share를 특히 잘 쓴다." },
 ];
 const QUADS = {
@@ -1542,7 +1543,7 @@ async function inkPhotos(max) {
 function orgPop(anchor) {
   const m = S.meetings.find(x => x.id === N.id);
   const isMeet = !!(M.id && M.id === N.id && M.data), ty = isMeet ? (M.data.mtype || "일반 회의") : "", tr = TYPE_RULES[ty];
-  const cur = { style: (m && m.reportStyle) || (tr && tr.style) || defStyle() };
+  const cur = { style: (tr && tr.style) || (m && m.reportStyle) || defStyle() };
   const typeBox = tr ? h("div", { class: "hint", style: "margin:0 0 4px;padding:8px 10px;border-radius:8px;background:var(--fill);color:var(--fg)" }, h("b", {}, `‘${ty}’ 틀로 정리합니다`), h("br"), tr.brief, h("br"), h("span", { style: "color:var(--muted)" }, "회의 종류는 회의 정보(일시·유형)에서 바꿀 수 있습니다. 아래 방향은 보통 그대로 두면 됩니다")) : null;
   const seg = h("div", { class: "seg" }), hint = h("p", { class: "hint", style: "margin:0" });
   const paint = () => { seg.replaceChildren(...STYLES.map(s => h("button", { type: "button", "aria-pressed": String(cur.style === s.k), onclick: () => { cur.style = s.k; paint(); } }, s.label))); hint.textContent = STYLES.find(s => s.k === cur.style).hint; };
@@ -1579,7 +1580,7 @@ ${extra ? `\n이번만 추가 지시 (정리 기준보다 우선)\n- ${extra}\n`
 출력 형식
 {"title":"명사형 짧은 제목, 25자 안팎",
 "summary":{"task":"이 기록이 다루는 핵심 질문 1줄","conclusion":"무슨 일이 있었고 이제 무엇을 해야 하는지 1~2줄","findings":["검토 결과 2~4개"],"next":["향후 과제 1~3개"]},
-"sections":[{"head":"현황·쟁점·대안·실행 같은 주제어","message":"결론 문장 30자 안팎","points":["개조식 2~4개"]}],
+"sections":[{"head":"현황·쟁점·대안·실행 같은 주제어","message":"결론 문장 30자 안팎","points":["개조식. 개수는 정리 방향을 따르고, 따로 정하지 않았으면 2~4개"]}],
 "decisions":[{"what":"확정된 것","why":"이유 또는 원문 근거"}],
 "actions":[{"task":"무엇을 (동사로 끝냄)","owner":"담당 또는 미정","due":"기한 또는 미정","decider":"담당이나 기한이 미정이면 누가 정해야 하는지, 아니면 빈 문자열","quad":"q1|q2|q3|q4","why":"그 사분면인 이유 한 줄"}],
 "risks":[{"issue":"리스크·쟁점","watch":"무엇이 확인되면 판단이 바뀌는지"}],
@@ -2020,7 +2021,7 @@ const TYPE_RULES = {
   "아이디어 회의": { style: "report", brief: "아이디어 묶음별 장점·우려·검증 방법 → 고른 것·검증할 일", rule: "나온 아이디어를 ideas에 빠짐없이 넣고, sections는 아이디어 묶음(주제)별로 장점·우려·검증 방법을 정리한다. 고른 아이디어는 decisions, 검증·조사할 일은 actions에 넣는다." },
   "보고 · 결재": { style: "report", brief: "보고 안건별 보고 내용 → 피드백·지시 → 결재 결과", rule: "보고 회의록으로 정리한다. sections는 보고 안건별로 '보고 내용 → 받은 피드백·지시 → 결재 결과(승인·보류·수정)'를 적는다. 승인·반려 등 결재 결과는 decisions, 받은 지시와 수정 요청은 actions에 넣는다." },
   "외부 미팅": { style: "report", brief: "상대의 요구·관심사 → 합의 사항 → 양쪽 후속 조치", rule: "외부 미팅록으로 정리한다. 상대 회사·참석자와 그들의 요구·관심사를 먼저 적고, 합의 사항은 decisions에 넣는다. actions는 우리 쪽 후속 조치와 상대가 약속한 것을 구분해 owner에 소속을 밝힌다." },
-  "세미나 · 컨퍼런스": { style: "report", brief: "세션별 핵심·인사이트 → 우리 회사에 적용할 점", rule: "세미나·컨퍼런스 참관 기록으로 정리한다. sections는 세션(연사·주제)별로 핵심 내용과 인사이트를 적고, 마지막 section은 '우리 회사에 적용할 점'으로 한다. decisions는 보통 비워 두고, 더 알아볼 자료·적용 검토는 actions에 (제안)으로 넣는다. 연사가 말한 숫자·사례는 원문 그대로 옮긴다." },
+  "세미나 · 컨퍼런스": { style: "detail", brief: "세션별 핵심·인사이트 → 우리 회사에 적용할 점", rule: "세미나·컨퍼런스 참관 기록으로 정리한다. sections는 세션(연사·주제)별로 핵심 내용과 인사이트를 적고, 마지막 section은 '우리 회사에 적용할 점'으로 한다. decisions는 보통 비워 두고, 더 알아볼 자료·적용 검토는 actions에 (제안)으로 넣는다. 연사가 말한 숫자·사례는 원문 그대로 옮긴다. 작성자가 직접 적은 메모의 항목은 하나도 빠뜨리지 말고 모두 반영하고, 대본에서 그 항목을 뒷받침하는 사례·숫자·인용을 찾아 덧붙인다. 대본이 음성 인식 자막이라 오인식이 많으면 메모를 뼈대로 삼고 대본은 확인된 부분만 쓴다." },
 };
 const nid = () => Math.random().toString(36).slice(2, 9);
 const emptyAgenda = () => ({ id: nid(), title: "", discuss: "", decision: "", todos: [] });
