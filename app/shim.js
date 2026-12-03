@@ -380,7 +380,7 @@ function recStart(meta, onLost) {
         recStream = dst.stream; REC.boost = true;
       } catch { recStream = stream; REC.boost = false; }
     }
-    try { REC.rec = new MediaRecorder(recStream, REC.mime ? { mimeType: REC.mime, audioBitsPerSecond: 96000 } : { audioBitsPerSecond: 96000 }); } catch { REC.rec = new MediaRecorder(recStream); }
+    try { REC.rec = new MediaRecorder(recStream, REC.mime ? { mimeType: REC.mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); } catch { REC.rec = new MediaRecorder(recStream); }
     REC.mime = REC.rec.mimeType || REC.mime || "audio/mp4"; REC.ext = /webm/.test(REC.mime) ? "webm" : "m4a";
     REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now();
     REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
@@ -543,7 +543,7 @@ async function gemUpload(blob, mime, prog) {
   const base = "https://generativelanguage.googleapis.com";
   const s = await fetch(base + "/upload/v1beta/files", { method: "POST", headers: { ...GA, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(blob.size), "X-Goog-Upload-Header-Content-Type": mime, "Content-Type": "application/json" }, body: JSON.stringify({ file: { display_name: "meeting-audio" } }) });
   const url = s.ok && s.headers.get("x-goog-upload-url");
-  if (!url) throw Object.assign(new Error("녹음을 AI로 보내지 못했습니다 (" + s.status + ")"), { code: "upload" });
+  if (!url) { const em = await s.json().then((x) => (x.error && x.error.message) || "").catch(() => ""); throw Object.assign(new Error("녹음을 AI로 보내지 못했습니다 (" + s.status + ") " + em.slice(0, 160)), { code: "upload" }); }
   const f = await new Promise((ok, no) => {
     const x = new XMLHttpRequest(); x.open("POST", url);
     x.setRequestHeader("X-Goog-Upload-Command", "upload, finalize"); x.setRequestHeader("X-Goog-Upload-Offset", "0");
@@ -576,11 +576,22 @@ ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 �
 - 화자가 바뀌거나 30초쯤 지나면 줄을 바꾼다. 시각은 녹음 시작부터의 시간이다.
 - 알아들을 수 없는 부분은 (안 들림)으로 쓰고 추측해서 채우지 않는다. 요약하거나 다듬지 않는다. 말버릇(음, 어)은 빼도 된다.
 - 대본 말고 다른 말은 쓰지 않는다.`;
-  let part;
-  if (blob.size <= 14e6) { prog("녹음 보내는 중…"); part = { inlineData: { mimeType: mime, data: await b64(blob) } }; }
-  else { const f = await gemUpload(blob, mime, prog); part = { fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }; }
-  prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-  const { r, j } = await gemPost({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } }, opt.signal, GA);
+  // 녹음을 요청에 바로 담아 보낸다(파일 올리기 API는 로그인 토큰을 거절하는 경우가 있어 최후 수단으로만)
+  const body = (part) => ({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
+  let r = null, j = {};
+  if (blob.size <= 70e6) {
+    prog("녹음 보내는 중…");
+    const part = { inlineData: { mimeType: mime, data: await b64(blob) } };
+    prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
+    try { ({ r, j } = await gemPost(body(part), opt.signal, GA)); } catch (e) { if (e && e.name === "AbortError") throw e; r = null; }
+    const em = (r && j.error && j.error.message) || "";
+    if (r && !r.ok && (r.status === 413 || /too large|exceed|payload|request size/i.test(em))) r = null;
+  }
+  if (!r) {
+    const f = await gemUpload(blob, mime, prog);
+    prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
+    ({ r, j } = await gemPost(body({ fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }), opt.signal, GA));
+  }
   if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); throw Object.assign(new Error(r.status === 429 ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "대본을 만들지 못했습니다: " + m.slice(0, 160)), { code: r.status === 429 ? "rate_limited" : "error" }); }
   const c = (j.candidates && j.candidates[0]) || {};
   const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("").replace(/^```\w*\s*|```\s*$/g, "").trim();
