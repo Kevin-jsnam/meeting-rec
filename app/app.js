@@ -2524,6 +2524,8 @@ async function makeTranscript(auto) {
     if (M.id !== mid) { await db.doc("transcripts/" + mid).set({ text: r.text.slice(0, MAX_TX), truncated: r.text.length > MAX_TX }); await db.doc("meetings/" + mid).update({ hasTranscript: true, txStatus: "done", updatedAt: Date.now() }); toast("정식 대본을 만들어 저장했습니다"); return; }
     M.tx = r.text; M.txEdit = false; await flushTx();
     toast(r.truncated ? "대본이 길어 앞부분까지만 만들었습니다. 나머지는 ‘고치기’로 붙여 주세요" : "화자별 정식 대본을 넣었습니다. ‘화자 이름 바꾸기’로 이름을 붙이세요", 5000);
+    // 녹음이 끝나 자동으로 만든 대본이면 이어서 정리(요약·결정·할 일)까지 한다
+    if (auto && M.id === mid && N.id === mid && !N.busy) setTimeout(() => { if (M.id === mid && N.id === mid) { toast("정식 대본을 바탕으로 요약·결정·할 일을 정리합니다", 4000); runOrganize(); } }, 1200);
   } catch (e) {
     if (!(e && e.code === "cancel")) toast(((e && e.message) || "대본을 만들지 못했습니다") + (auto ? " (자막은 그대로 두었습니다. ‘정식 대본 만들기’로 다시 해 보세요)" : ""), 12000);
   } finally { TX.busy = false; TX.st = ""; if (M.id === mid) { drawPanel(); patchMeeting(S.meetings.find(x => x.id === mid)); } }
