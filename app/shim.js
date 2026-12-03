@@ -420,6 +420,8 @@ function recStart(meta, onLost) {
     hook(stream);
     try { if (REC.ac) { const src = REC.ac.createMediaStreamSource(stream); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 512; src.connect(REC.an); } } catch { REC.an = null; }
     REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec(); meterLoop();
+    REC.aiSrc = recStream; REC.ai = { segs: [], cur: null }; W.lastSegs = null; W.lastSegsMid = "";
+    if (!isIOS) { aiSegStart(); clearInterval(REC.aiT); REC.aiT = setInterval(() => { if (REC.st === "rec" && !REC.paused && REC.ai && REC.ai.cur && recElapsed() - REC.ai.cur.off >= AI_SEG_MS) { aiSegStop(); aiSegStart(); } }, 10000); }
     return true;
   }).catch((e) => {
     try { REC.ac && REC.ac.close(); } catch {} REC.ac = null; REC.st = "idle";
@@ -431,6 +433,10 @@ function recStop() {
   return new Promise((ok) => {
     if (REC.st !== "rec" || !REC.rec) { ok(null); return; }
     REC.st = "stopping";
+    clearInterval(REC.aiT);
+    const segsP = aiSegStop().then(() => (REC.ai ? REC.ai.segs.slice() : []));
+    const segMid = (REC.meta && REC.meta.mid) || "";
+    W.lastSegsP = segsP.then((sg) => { W.lastSegs = sg.length ? sg : null; W.lastSegsMid = segMid; return W.lastSegs; });
     REC.rec.onstop = () => {
       try { REC.stream.getTracks().forEach((t) => t.stop()); } catch {}
       try { REC.ac && REC.ac.close(); } catch {} REC.ac = null;
@@ -570,15 +576,44 @@ async function gemUpload(blob, mime, prog) {
   if (file.state && file.state !== "ACTIVE") throw new Error("AI가 녹음 파일을 열지 못했습니다");
   return file;
 }
+const AI_SEG_MS = window.__AI_SEG_MS || 25 * 60000;
+function aiMime() { for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} } return ""; }
+function aiSegStart() {
+  try {
+    const mime = aiMime(), chunks = [];
+    const r = new MediaRecorder(REC.aiSrc, mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 });
+    const cur = { r, off: recElapsed(), chunks, done: null };
+    cur.done = new Promise((ok) => { r.onstop = () => { const t = (r.mimeType || mime || "audio/webm").split(";")[0]; const b = new Blob(chunks, { type: t }); if (b.size > 1000) REC.ai.segs.push({ blob: b, off: cur.off }); ok(); }; });
+    r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    r.start(10000); REC.ai.cur = cur;
+  } catch { if (REC.ai) REC.ai.cur = null; }
+}
+function aiSegStop() {
+  const cur = REC.ai && REC.ai.cur; if (!cur) return Promise.resolve();
+  REC.ai.cur = null;
+  try { cur.r.state !== "inactive" ? cur.r.stop() : null; } catch { return Promise.resolve(); }
+  return Promise.race([cur.done, new Promise((ok) => setTimeout(ok, 3000))]);
+}
+const fmtTs = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60, p = (n) => String(n).padStart(2, "0"); return h ? `${h}:${p(m)}:${p(x)}` : `${p(m)}:${p(x)}`; };
+const shiftTs = (text, offSec) => !offSec ? text : text.replace(/\[(?:(\d+):)?(\d{1,2}):(\d{2})\]/g, (_, h, m, s) => "[" + fmtTs((+h || 0) * 3600 + (+m) * 60 + (+s) + offSec) + "]");
 W.transcribe = async function transcribe(mid, opt = {}) {
   const prog = opt.onProgress || (() => {});
   if (!W.aiReady()) throw Object.assign(new Error("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요. 켤 때 Google 동의 화면이 뜹니다"), { code: "need_ai" });
   const GA = await genAuth();
   prog("녹음 불러오는 중…");
   const blob = await audioFor(mid);
+  let segs = null;
+  if (W.lastSegsP && W.lastSegsMid === (mid || "")) { try { segs = await W.lastSegsP; } catch {} }
+  if (blob.size > (window.__SEG_MIN || 18e6) && segs && segs.length) return transcribeSegs(segs, opt, GA, prog);
+  if (blob.size > 70e6) throw Object.assign(new Error("녹음이 너무 길어(약 " + Math.round(blob.size / 1e6) + "MB) 한 번에 AI로 보낼 수 없습니다. 이 녹음은 자막과 메모로 ✦ 정리를 눌러 정리해 주세요. 다음 녹음부터는 녹음을 마친 화면에서 바로 대본을 만들면 나눠서 보냅니다"), { code: "too_big" });
   const mime = gemMime(blob.type);
-  const ppl = (opt.people || []).filter(Boolean);
-  const prompt = `이 녹음은 회의 녹음이다. 주로 한국어이고 영어가 섞여 있을 수 있다.
+  const prompt = txPrompt(opt.people);
+  const body = (part) => ({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
+  return transcribeOne(blob, mime, body, opt, GA, prog);
+};
+function txPrompt(people, extra) {
+  const ppl = (people || []).filter(Boolean);
+  return `${extra || ""}이 녹음은 회의 녹음이다. 주로 한국어이고 영어가 섞여 있을 수 있다.
 들리는 그대로 받아 적어 대본을 만들어라.
 - 목소리로 화자를 구분해 "화자 1", "화자 2"처럼 번호를 붙인다. 같은 사람은 끝까지 같은 번호를 쓴다.
 ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 분명할 때만 그 이름을 쓰고, 조금이라도 불확실하면 번호를 쓴다.\n` : ""}- 영어로 말한 부분은 영어 그대로 적는다. 번역하지 않는다.
@@ -586,8 +621,22 @@ ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 �
 - 화자가 바뀌거나 30초쯤 지나면 줄을 바꾼다. 시각은 녹음 시작부터의 시간이다.
 - 알아들을 수 없는 부분은 (안 들림)으로 쓰고 추측해서 채우지 않는다. 요약하거나 다듬지 않는다. 말버릇(음, 어)은 빼도 된다.
 - 대본 말고 다른 말은 쓰지 않는다.`;
-  // 녹음을 요청에 바로 담아 보낸다(파일 올리기 API는 로그인 토큰을 거절하는 경우가 있어 최후 수단으로만)
-  const body = (part) => ({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
+}
+async function transcribeSegs(segs, opt, GA, prog) {
+  const out = []; let tail = "", trunc = false;
+  for (let i = 0; i < segs.length; i++) {
+    const sg = segs[i], off = Math.round(sg.off / 1000);
+    const pre = segs.length > 1 ? `[긴 회의를 ${segs.length}개로 나눈 것 중 ${i + 1}번째 부분이다. 시각은 이 부분의 시작을 00:00으로 적는다.]\n${tail ? "[앞 부분 대본의 끝 — 같은 목소리에는 같은 화자 번호를 이어서 쓴다]\n" + tail + "\n[여기까지가 앞 부분]\n" : ""}` : "";
+    const prompt = txPrompt(opt.people, pre);
+    const body = (part) => ({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
+    const p2 = (t) => prog(`(${i + 1}/${segs.length}) ` + t);
+    const r = await transcribeOne(sg.blob, gemMime(sg.blob.type), body, opt, GA, p2);
+    const t = shiftTs(r.text, off); trunc = trunc || r.truncated;
+    out.push(t); tail = t.split("\n").slice(-12).join("\n");
+  }
+  return { text: out.join("\n"), truncated: trunc };
+}
+async function transcribeOne(blob, mime, body, opt, GA, prog) {
   let r = null, j = {};
   if (blob.size <= 70e6) {
     prog("녹음 보내는 중…");
@@ -678,6 +727,7 @@ const DICT = (() => {
     pause() {
       if (!st.want || st.paused || REC.st !== "rec" || !REC.rec || REC.rec.state !== "recording") return false;
       try { REC.rec.pause(); } catch { return false; }
+      try { REC.ai && REC.ai.cur && REC.ai.cur.r.state === "recording" && REC.ai.cur.r.pause(); } catch {}
       REC.paused = true; REC.pAt = Date.now(); st.paused = true;
       const r = st.r; st.r = null; try { r && r.stop(); } catch {}
       emit(L.s, { state: "paused" }); return true;
@@ -685,6 +735,7 @@ const DICT = (() => {
     resume() {
       if (!st.paused) return false;
       try { REC.rec && REC.rec.state === "paused" && REC.rec.resume(); } catch {}
+      try { REC.ai && REC.ai.cur && REC.ai.cur.r.state === "paused" && REC.ai.cur.r.resume(); } catch {}
       if (REC.paused) { REC.pausedMs += Date.now() - REC.pAt; REC.paused = false; }
       st.paused = false; st.fails = 0; srStart();
       emit(L.s, { state: "listening" }); return true;

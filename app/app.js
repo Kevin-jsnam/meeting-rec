@@ -2552,7 +2552,8 @@ async function makeTranscript(auto) {
     // 녹음이 끝나 자동으로 만든 대본이면 이어서 정리(요약·결정·할 일)까지 한다
     if (auto && M.id === mid && N.id === mid && !N.busy) setTimeout(() => { if (M.id === mid && N.id === mid) { const ty = M.data.mtype || "일반 회의"; toast(`정식 대본을 바탕으로 ‘${ty}’ 회의록을 정리합니다`, 4000); runOrganize((TYPE_RULES[ty] || {}).style); } }, 1200);
   } catch (e) {
-    if (!(e && e.code === "cancel")) toast(((e && e.message) || "대본을 만들지 못했습니다") + (auto ? " (자막은 그대로 두었습니다. ‘정식 대본 만들기’로 다시 해 보세요)" : ""), 12000);
+    if (!(e && e.code === "cancel")) toast(((e && e.message) || "대본을 만들지 못했습니다") + (auto ? " (자막은 그대로 두고, 자막·메모로 정리합니다)" : ""), 12000);
+    if (auto && M.id === mid && N.id === mid && !N.busy && M.tx.trim()) setTimeout(() => { if (M.id === mid && N.id === mid && !N.busy) { const ty = M.data.mtype || "일반 회의"; runOrganize((TYPE_RULES[ty] || {}).style); } }, 1500);
   } finally { TX.busy = false; TX.st = ""; if (M.id === mid) { drawPanel(); patchMeeting(S.meetings.find(x => x.id === mid)); } }
 }
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
