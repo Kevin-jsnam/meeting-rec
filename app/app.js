@@ -922,7 +922,7 @@ function patchNote(m, first) {
   d.date.replaceChildren(h("span", { class: "kindlbl" }, "메모"), " · " + fmtFull(m ? m.createdAt : Date.now()), m && m.by && S.names[m.by] ? " · " + S.names[m.by] : "");
   const hasRep = !!(m && (m.report || m.docHtml));
   d.seg.hidden = !hasRep;
-  if (!hasRep) N.view = "note";
+  if (!hasRep) N.view = "note"; else if (N.view === "both") N.view = "rep";
   d.seg.replaceChildren(...[["note", "노트"], ["rep", "정리본"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(N.view === k), onclick: () => { N.view = k; d.key = ""; patchNote(S.meetings.find(x => x.id === N.id)); } }, l)));
   d.noteView.hidden = N.view !== "note";
   d.repView.hidden = N.view !== "rep";
@@ -1563,7 +1563,7 @@ function organizePrompt(m, text, style, extra, hasImg, meet) {
 - 한국어 개조식(~함, ~임, 명사형 종결). '~다' 서술문, ' / ' 연결, ▶ 기호를 쓰지 않는다.
 - 가장 중요한 문장 1~2곳은 ==문장==, 문제·위험 키워드는 !!키워드!!, 방향·해법 키워드는 ^^키워드^^ 로 감싼다. 각각 전체에서 3회 이내.
 - 원문이 짧은 메모면 억지로 늘리지 않는다. 해당 없는 항목은 빈 배열로 둔다.
-- ideas에는 새로운 시도·개선 아이디어를 빠짐없이 넣는다(아이디어 판에 모인다).${meet ? "\n- 원문은 회의 양식(안건별 논의·결정·할 일)과 녹음 대본이다. 양식에 작성자가 직접 적은 결정·할 일은 확정된 것으로 보고 그대로 반영하고, 대본은 근거로 쓴다. 양식에 적힌 할 일은 actions에 모두 포함한다.\n- agenda: 양식의 안건 번호 순서대로, 대본·메모에서 확인되는 그 안건의 결정과 할 일을 적는다. 확인되지 않으면 빈 값으로 둔다." : ""}${hasImg ? "\n- 첨부 이미지는 작성자의 손글씨 필기와 회의 중 찍은 사진(화이트보드·자료 등)이다. 읽어서 원문과 함께 반영하고, 읽기 어려운 부분은 checks에 적는다." : ""}
+- ideas에는 새로운 시도·개선 아이디어를 빠짐없이 넣는다(아이디어 판에 모인다).${meet ? "\n- 원문은 회의 양식(안건별 논의·결정·할 일)과 녹음 대본이다. 양식에 작성자가 직접 적은 결정·할 일은 확정된 것으로 보고 그대로 반영하고, 대본은 근거로 쓴다. 양식에 적힌 할 일은 actions에 모두 포함한다.\n- actions는 비우지 않는다. 대본에서 누가 하기로 한 일(\"제가 ~할게요\", \"~하기로\", \"다음 회의까지\", 요청·부탁)을 빠짐없이 찾아 넣고, 말한 사람이 분명하면 그 사람을 담당으로 적는다. 명시된 할 일이 없으면 논의 흐름상 바로 이어져야 할 다음 액션 1~3개를 task 앞에 \"(제안) \"을 붙여 넣고 담당·기한은 미정으로 둔다.\n- agenda: 양식의 안건 번호 순서대로, 대본·메모에서 확인되는 그 안건의 결정과 할 일을 적는다. 확인되지 않으면 빈 값으로 둔다." : ""}${hasImg ? "\n- 첨부 이미지는 작성자의 손글씨 필기와 회의 중 찍은 사진(화이트보드·자료 등)이다. 읽어서 원문과 함께 반영하고, 읽기 어려운 부분은 checks에 적는다." : ""}
 
 사용자의 정리 기준 (최우선)
 ${rulesText()}
@@ -1640,7 +1640,7 @@ async function runOrganize(styleKey, extra = "") {
     Object.assign(m, patch);
     const na = await syncActions(m, r.actions), ni = await syncIdeas(m, r.ideas);
     if (meet && M.id === id) fillAgenda(r);
-    if (N.dom && N.dom.id === S.sel && N.id === id) { N.view = "rep"; N.dom.key = ""; (meet ? patchMeeting : patchNote)(m); N.dom.scroll.scrollTop = 0; }
+    if (N.dom && N.dom.id === S.sel && N.id === id) { N.view = meet && store.get("mn.mview") === "both" && !narrow() ? "both" : "rep"; N.dom.key = ""; (meet ? patchMeeting : patchNote)(m); N.dom.scroll.scrollTop = 0; }
     toast(["정리했습니다", na ? `할 일 ${na}건` : "", ni ? `아이디어 ${ni}건` : ""].filter(Boolean).join(" · "), 3200);
   } catch (e) {
     toast((e && e.name === "AbortError") ? "중지했습니다" : e && e.code === "not_granted" ? "AI 사용이 허용되지 않았습니다" : e && e.code === "rate_limited" ? "AI 사용량이 많습니다. 잠시 뒤 다시 눌러 주세요" : e && e.code === "too_big" ? "정리 결과가 너무 큽니다. ‘짧게’로 다시 시도해 주세요" : "정리하지 못했습니다. 다시 눌러 주세요", 3600);
@@ -2089,7 +2089,7 @@ function renderMeeting(full) {
   const m = S.meetings.find(x => x.id === S.sel);
   if (!full && M.dom && M.dom.id === m.id) { patchMeeting(m); return; }
   M.id = m.id; M.data = editable(m); M.sel = 0; M.tx = ""; M.txSaved = ""; M.txEdit = false; M.panel = false;
-  N.id = m.id; N.text = ""; N.saved = ""; N.ink = null; N.view = m.report ? N.view : "note";
+  N.id = m.id; N.text = ""; N.saved = ""; N.ink = null; N.view = (m.report || m.docHtml) ? (store.get("mn.mview") || N.view) : "note";
   const seg = h("div", { class: "seg", role: "group", "aria-label": "보기" });
   const txB = h("button", { class: "ib txb", type: "button", "aria-label": "대본", title: "대본 보기·숨기기", onclick: () => togglePanel() }, icon("i-tx"));
   const recB = REC_URL ? h("button", { class: "tbtn recgo", type: "button", title: "녹음 화면을 열거나, 이미 열려 있으면 그 화면으로 갑니다", onclick: openRecorder }, h("span", { class: "rdot" }), recLbl()) : null;
@@ -2121,11 +2121,14 @@ function patchMeeting(m, first) {
   const d = N.dom; if (!d || !M.dom) return;
   const hasRep = !!(m.report || m.docHtml);
   if (!hasRep) N.view = "note";
+  if (N.view === "both" && narrow()) N.view = "rep";
   d.seg.hidden = !hasRep;
-  d.seg.replaceChildren(...[["note", "회의록"], ["rep", "정리본"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(N.view === k), onclick: () => { N.view = k; d.key = ""; patchMeeting(S.meetings.find(x => x.id === M.id)); } }, l)));
-  d.noteView.hidden = N.view !== "note"; d.repView.hidden = N.view !== "rep"; d.penB.hidden = N.view !== "note"; if (d.camB) d.camB.hidden = d.penB.hidden;
-  const key = JSON.stringify([m.report, m.docHtml ? m.docHtml.length : 0, N.view]);
-  if (N.view === "rep" && key !== d.key) {
+  d.seg.replaceChildren(...[["note", "회의록"], ["rep", "정리본"], ...(narrow() ? [] : [["both", "나란히"]])].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(N.view === k), title: k === "both" ? "회의록과 정리본을 한 화면에 나란히 봅니다" : null, onclick: () => { N.view = k; store.set("mn.mview", k); d.key = ""; patchMeeting(S.meetings.find(x => x.id === M.id)); } }, l)));
+  const both = N.view === "both";
+  d.paper.classList.toggle("split", both);
+  d.noteView.hidden = !(N.view === "note" || both); d.repView.hidden = !(N.view === "rep" || both); d.penB.hidden = d.noteView.hidden; if (d.camB) d.camB.hidden = d.penB.hidden;
+  const key = JSON.stringify([m.report, m.docHtml ? m.docHtml.length : 0, both ? "rep" : N.view]);
+  if (!d.repView.hidden && key !== d.key) {
     d.key = key;
     if (m.report) d.repView.replaceChildren(reportView(m.report, m), reportTools(m));
     else d.repView.replaceChildren(h("p", { class: "rep note" }, "이전 버전에서 만든 정리본입니다. ✦ 정리를 누르면 지금 기준으로 다시 정리합니다."), h("div", { class: "legacy" }, ...sanitizeHtml(m.docHtml).childNodes));

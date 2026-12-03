@@ -787,6 +787,10 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .ir .tm { width: 78px; white-space: nowrap; }
 .mnw-menu .it small { white-space: nowrap; }
 
+/* 회의록·정리본 나란히 보기 */
+.paper.mpaper.split { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; }
+.paper.mpaper.split > div:last-child { border-left: 1px solid var(--line); padding-left: 28px; position: sticky; top: 0; max-height: calc(100vh - 120px); overflow: auto; }
+@media (max-width: 1000px) { .paper.mpaper.split { grid-template-columns: minmax(0, 1fr); } .paper.mpaper.split > div:last-child { border-left: 0; padding-left: 0; position: static; max-height: none; border-top: 1px solid var(--line); padding-top: 16px; } }
 </style>
 </head>
 <body>
@@ -831,7 +835,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612031130"></script>
-<script src="app.js?v=202612031130"></script>
+<script src="shim.js?v=202612031150"></script>
+<script src="app.js?v=202612031150"></script>
 </body>
 </html>
