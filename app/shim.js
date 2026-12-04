@@ -277,6 +277,9 @@ W.SYNC = SYNC;
 const aiOn = () => LS.get("mnw.ai") === "1";
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
 W.aiReady = () => aiOn() && !!LS.get("mnw.gen2");
+// 토큰(1시간)이 끝나 가면 사용자가 버튼을 누른 순간에 미리 새로 받는다(팝업 차단 방지)
+W.aiTokOk = () => !!tokValid();
+W.aiConnect = () => { if (!W.aiReady() || tokValid()) return Promise.resolve(true); try { return getToken(true).then(() => true, () => false); } catch { return Promise.resolve(false); } };
 async function genAuth() {
   if (!LS.get("mnw.gen2")) { const m = "AI 사용 동의가 필요합니다. 계정 메뉴에서 ‘AI 정리·요약’을 껐다가 다시 켜 주세요"; try { UI.note(m, 6000); } catch {} throw Object.assign(new Error(m), { code: "not_granted" }); }
   if (!tokValid()) await getToken(false);

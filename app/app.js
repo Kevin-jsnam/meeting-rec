@@ -2130,7 +2130,8 @@ function renderMeeting(full) {
   M.dom = { id: m.id, seg, txB, micB, pauseB, state, form, panel, wrap };
   N.dom = { id: m.id, seg, penB, camB, orgB, prog, scroll, paper, inkBox, noteView, repView, ed: null, key: "" };
   buildForm();
-  textOf(m).then(t => { if (M.id === m.id) { M.tx = m.hasTranscript ? t : ""; M.txSaved = M.tx; if (M.tx && !narrow()) { M.panel = true; } drawPanel(); patchMeeting(S.meetings.find(x => x.id === m.id) || m); } });
+  M.txLoaded = null;
+  textOf(m).then(t => { if (M.id === m.id) { M.tx = m.hasTranscript ? t : ""; M.txSaved = M.tx; M.txLoaded = m.id; if (M.tx && !narrow()) { M.panel = true; } drawPanel(); patchMeeting(S.meetings.find(x => x.id === m.id) || m); setTimeout(() => { if (M.id === m.id && !Q.running) maybeAutoOrg(S.meetings.find(x => x.id === m.id) || m); }, 1200); } });
   loadInk(m);
   patchMeeting(m, true);
 }
@@ -2362,6 +2363,7 @@ function toggleDictation() {
 }
 async function stopDictation(quiet) {
   if (!LV.on || LV.stopping) return;
+  if (!quiet && window.MNW && MNW.aiConnect && MNW.aiTokOk && !MNW.aiTokOk()) MNW.aiConnect();
   LV.stopping = true; micState();
   try { if (quiet) dict.stop().catch(() => {}); else await dict.stop(); } catch {}
   endLive(quiet ? "left" : "stopped");
@@ -2539,11 +2541,12 @@ window.addEventListener("mnw-audio", (e) => {
   const mid = M.id;
   if (TX.auto === mid || !(MNW.aiReady && MNW.aiReady())) return;
   TX.auto = mid;
-  setTimeout(() => { if (M.id === mid && canTranscribe() && !TX.busy) makeTranscript(true); }, 1500);
+  setTimeout(() => { if (M.id === mid && canTranscribe() && !TX.busy && !Q.running) { Q.running = true; autoProcess(mid).then(ok => { if (!ok) Q.skip.add(mid); }).finally(() => { Q.running = false; }); } }, 1500);
 });
-async function makeTranscript(auto) {
+async function makeTranscript(auto, noChain) {
   auto = auto === true;
-  if (TX.busy || !M.id) return;
+  if (TX.busy || !M.id) return false;
+  let done = false; TX.err = null;
   if (MNW.aiReady && !MNW.aiReady()) { toast("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요. 켤 때 Google 동의 화면이 뜹니다", 6000); return; }
   if (!auto && M.tx.trim() && !confirm("녹음을 다시 듣고 화자별 정식 대본을 만듭니다.\n지금 대본 칸의 실시간 자막은 새 대본으로 바뀝니다. 진행할까요?")) return;
   const mid = M.id; TX.busy = true; TX.mid = mid; TX.st = auto ? "녹음이 끝나 정식 대본을 만드는 중…" : "준비 중…"; drawPanel();
@@ -2551,14 +2554,74 @@ async function makeTranscript(auto) {
   try {
     const r = await MNW.transcribe(mid, { people: (M.id === mid ? M.data.people : []), onProgress: prog });
     if (M.id !== mid) { await db.doc("transcripts/" + mid).set({ text: r.text.slice(0, MAX_TX), truncated: r.text.length > MAX_TX }); await db.doc("meetings/" + mid).update({ hasTranscript: true, txStatus: "done", updatedAt: Date.now() }); toast("정식 대본을 만들어 저장했습니다"); return; }
-    M.tx = r.text; M.txEdit = false; await flushTx();
+    M.tx = r.text; M.txEdit = false; await flushTx(); done = true;
     toast(r.truncated ? "대본이 길어 앞부분까지만 만들었습니다. 나머지는 ‘고치기’로 붙여 주세요" : "화자별 정식 대본을 넣었습니다. ‘화자 이름 바꾸기’로 이름을 붙이세요", 5000);
     // 녹음이 끝나 자동으로 만든 대본이면 이어서 정리(요약·결정·할 일)까지 한다
-    if (auto && M.id === mid && N.id === mid && !N.busy) setTimeout(() => { if (M.id === mid && N.id === mid) { const ty = M.data.mtype || "일반 회의"; toast(`정식 대본을 바탕으로 ‘${ty}’ 회의록을 정리합니다`, 4000); runOrganize((TYPE_RULES[ty] || {}).style); } }, 1200);
+    if (auto && !noChain && M.id === mid && N.id === mid && !N.busy) setTimeout(() => { if (M.id === mid && N.id === mid) { const ty = M.data.mtype || "일반 회의"; toast(`정식 대본을 바탕으로 ‘${ty}’ 회의록을 정리합니다`, 4000); runOrganize((TYPE_RULES[ty] || {}).style); } }, 1200);
   } catch (e) {
+    TX.err = e;
     if (!(e && e.code === "cancel")) toast(((e && e.message) || "대본을 만들지 못했습니다") + (auto ? " (자막은 그대로 두고, 자막·메모로 정리합니다)" : ""), 12000);
-    if (auto && M.id === mid && N.id === mid && !N.busy && M.tx.trim()) setTimeout(() => { if (M.id === mid && N.id === mid && !N.busy) { const ty = M.data.mtype || "일반 회의"; runOrganize((TYPE_RULES[ty] || {}).style); } }, 1500);
+    if (auto && !noChain && M.id === mid && N.id === mid && !N.busy && M.tx.trim()) setTimeout(() => { if (M.id === mid && N.id === mid && !N.busy) { const ty = M.data.mtype || "일반 회의"; runOrganize((TYPE_RULES[ty] || {}).style); } }, 1500);
   } finally { TX.busy = false; TX.st = ""; if (M.id === mid) { drawPanel(); patchMeeting(S.meetings.find(x => x.id === mid)); } }
+  return done;
+}
+/* 회의가 끝났는데 정리가 안 된 회의를 찾아 대본 → 정리까지 마저 한다 (2026-12-04)
+   - 녹음을 마친 뒤 다른 화면으로 갔거나, 로그인 토큰이 끝나 실패한 회의도 다시 잡는다 */
+const Q = { running: false, auto: false, skip: new Set(), msg: "" };
+const ymd = (t) => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const formalTx = (t) => /\]\s*화자\s*\d+\s*:/.test(t || "");
+const needOrg = (m) => isMeeting(m) && !m.aiDone && !m.report && !!(m.audioId || m.hasTranscript) && !(LV.on && LV.mid === m.id)
+  && Date.now() - (m.updatedAt || m.createdAt || 0) > 90000 && (m.date || "") >= ymd(Date.now() - 7 * 864e5) && (m.date || "") <= todayStr() && !Q.skip.has(m.id);
+const pendingOrg = () => S.meetings.filter(needOrg).sort((a, b) => ((a.date || "") + (a.time || "")).localeCompare((b.date || "") + (b.time || "")));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// 지금 열린 회의(mid)를 대본 → 정리까지 끝낸다. 성공하면 true
+async function autoProcess(mid) {
+  if (M.id !== mid || N.id !== mid || TX.busy || N.busy) return false;
+  if (canTranscribe() && !formalTx(M.tx)) {
+    const ok = await makeTranscript(true, true);
+    if (!ok && TX.err && /need_click|not_granted|need_ai/.test(TX.err.code || "")) return false;
+  }
+  if (M.id !== mid || N.id !== mid) return false;
+  const ty = (M.data && M.data.mtype) || "일반 회의";
+  toast(`‘${ty}’ 틀로 회의록을 정리합니다`, 3000);
+  await runOrganize((TYPE_RULES[ty] || {}).style);
+  const m = S.meetings.find(x => x.id === mid);
+  return !!(m && m.aiDone);
+}
+async function waitOpen(mid) {
+  for (let i = 0; i < 60; i++) { if (M.id === mid && N.id === mid && M.txLoaded === mid) return true; if (S.sel !== mid) return false; await sleep(250); }
+  return M.id === mid;
+}
+async function runOrgQueue(auto) {
+  if (Q.running || LV.on) return;
+  if (!(MNW.aiReady && MNW.aiReady())) { toast("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요", 5000); return; }
+  if (!auto) { const ok = await MNW.aiConnect(); if (!ok) { toast("Google 연결 창이 막혔습니다. 팝업을 허용하고 다시 눌러 주세요", 6000); return; } }
+  const list = pendingOrg(); if (!list.length) return;
+  Q.running = true; Q.auto = auto; let n = 0;
+  toast(`정리 안 된 회의 ${list.length}건을 차례로 정리합니다`, 3500);
+  try {
+    for (const m of list) {
+      if (LV.on || !needOrg(S.meetings.find(x => x.id === m.id) || m)) continue;
+      if (!MNW.aiTokOk()) { Q.msg = "Google 로그인이 만료돼 멈췄습니다. 홈의 ‘모두 정리’를 눌러 이어서 하세요"; toast(Q.msg, 8000); break; }
+      Q.msg = `‘${m.title || "회의"}’ 정리 중…`;
+      go("note", m.id);
+      if (!(await waitOpen(m.id))) break;           // 사용자가 다른 화면으로 가면 멈춘다
+      const ok = await autoProcess(m.id);
+      if (ok) n++; else Q.skip.add(m.id);             // 같은 회의를 계속 다시 시도하지 않게(새로고침하면 다시 시도)
+      if (S.sel !== m.id) break;
+    }
+  } finally {
+    Q.running = false; Q.msg = "";
+    if (n) toast(`${n}건 정리를 마쳤습니다`, 4000);
+    if (S.pane === "home") renderHome();
+  }
+}
+// 정리 안 된 회의를 열면, 또는 홈에 있을 때 토큰이 살아 있으면 알아서 정리한다
+function maybeAutoOrg(m) {
+  if (Q.running || LV.on || TX.busy || N.busy || !canWrite) return;
+  if (!(MNW.aiReady && MNW.aiReady() && MNW.aiTokOk && MNW.aiTokOk())) return;
+  if (m) { if (needOrg(m) && M.id === m.id) { Q.running = true; autoProcess(m.id).then(ok => { if (!ok) Q.skip.add(m.id); }).finally(() => { Q.running = false; }); } return; }
+  if (S.pane === "home" && !Q.homeAuto && pendingOrg().length) { Q.homeAuto = true; setTimeout(() => { if (S.pane === "home" && !Q.running) runOrgQueue(true); }, 2500); }
 }
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
 function renameSpeaker(old, nw) {
@@ -2610,7 +2673,13 @@ function renderHome() {
     h("span", { class: "tt" }, h("b", {}, m.title || "제목 없는 회의"), h("small", {}, (showDate && m.time ? m.time + " · " : "") + meetingSub(m))),
     h("span", { class: "st" }, st.label.replace("✦ ", "")), icon("i-chev", 16)); };
   const sec = (t, xs, showDate, empty) => h("div", { class: "hsec" }, h("div", { class: "hsec-h" }, t), xs.length ? h("div", { class: "ilist" }, ...xs.map(m => card(m, showDate))) : empty ? h("p", { class: "hint hempty" }, empty) : null);
-  const left = h("div", { class: "hcol" },
+  const pend = S.meetings.filter(m => isMeeting(m) && !m.aiDone && !m.report && (m.audioId || m.hasTranscript) && !(LV.on && LV.mid === m.id) && (m.date || "") >= ymd(Date.now() - 7 * 864e5) && (m.date || "") <= today);
+  const pendBox = pend.length ? h("div", { class: "hpanel pend" }, h("div", { class: "hp-h" }, h("b", {}, `정리 안 된 회의 ${pend.length}건`),
+      h("button", { type: "button", class: "lnk", disabled: Q.running || !canWrite, onclick: () => { Q.skip.clear(); runOrgQueue(false); } }, Q.running ? "정리 중…" : "모두 정리")),
+    ...pend.map(m => h("div", { class: "prow" }, h("button", { type: "button", class: "lnk", onclick: () => go("note", m.id) }, m.title || "회의"), h("span", { class: "hint" }, `${fmtDate(m.date).replace(/ \(.\)/, "")} ${m.time || ""}`))),
+    Q.msg ? h("p", { class: "hint" }, Q.msg) : null) : null;
+  if (pend.length) maybeAutoOrg();
+  const left = h("div", { class: "hcol" }, pendBox,
     sec("오늘", todayM, false, "오늘 회의가 없습니다. ‘새 회의’로 안건부터 적어 두세요."),
     up.length ? sec("다가오는 회의", up, true) : null,
     past.length ? sec("지난 회의", past, true) : null);

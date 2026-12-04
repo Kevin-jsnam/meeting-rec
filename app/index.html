@@ -463,7 +463,7 @@ svg { flex: none; }
   --surface: #ffffff; --side: #f7f7f9; --grp: #f2f2f7; --fg: #1c1c1e; --fg2: rgba(60,60,67,.60); --fg3: rgba(60,60,67,.30);
   --sep: rgba(60,60,67,.12); --fill: rgba(118,118,128,.12); --blue: #007aff; --red: #ff3b30; --green: #34c759; --orange: #ff9500; --purple: #af52de;
   --sel: rgba(0,122,255,.12); --tint: rgba(0,122,255,.10); --popbg: #ffffff; --bar: rgba(255,255,255,.82);
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font: "KoPub", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   /* 앱 변수 → 시안 토큰 */
   --bg: var(--surface); --list: var(--side); --line: var(--sep); --line2: var(--fill); --muted: var(--fg2); --faint: var(--fg3);
   --accent: var(--blue); --accent-soft: var(--tint); --danger: var(--red);
@@ -796,6 +796,9 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 @media (max-width: 1000px) { .paper.mpaper.split { grid-template-columns: minmax(0, 1fr); } .paper.mpaper.split > div:last-child { border-left: 0; padding-left: 0; position: static; max-height: none; border-top: 1px solid var(--line); padding-top: 16px; } }
 .tbtn.pauseb.on { color: var(--accent); }
 .recbtn.paused .r, .recbtn.paused .wave { animation: none !important; opacity: .35; }
+.pend { border: 1px solid #f1dfae; background: #fffaf0; }
+.pend .prow { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 14px; }
+.pend .prow .hint { margin-left: auto; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -840,7 +843,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612041000"></script>
-<script src="app.js?v=202612041000"></script>
+<script src="shim.js?v=202612041430"></script>
+<script src="app.js?v=202612041430"></script>
 </body>
 </html>
