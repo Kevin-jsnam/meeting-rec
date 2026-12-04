@@ -1718,7 +1718,7 @@ function reportText(r, m) {
   if (r.checks.length) { L.push("", `${++no}. 확인 필요 사항`); r.checks.forEach(c => L.push(`  - ${strip(c.item)} (${c.type || "-"}, ${c.who})`)); }
   return L.join("\n");
 }
-const EXPORT_CSS = `body{font-family:-apple-system,"Apple SD Gothic Neo","KoPubWorld Dotum","Malgun Gothic",sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1c1c1e;line-height:1.7;font-size:14.5px}
+const EXPORT_CSS = `@font-face{font-family:"KoPub";src:local("KoPubWorldDotum Medium"),url("https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_two@1.0/KoPubDotumMedium.woff") format("woff")}body{font-family:"KoPub","KoPubWorld Dotum",-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1c1c1e;line-height:1.7;font-size:14.5px}
 .rep{display:grid;gap:24px}.rep-title{font-size:24px;margin:0}.rep-sum{border:1px solid #1c1c1e;border-radius:6px;padding:14px 18px;display:grid;gap:8px}.o{display:grid;grid-template-columns:18px 1fr}.o::before{content:"○"}.o b{margin-right:6px}
 h3{font-size:16px;margin:0 0 8px}h3 .no{color:#1f3f8f;margin-right:6px}ul{list-style:none;padding:0;margin:2px 0 0}li{padding-left:14px;position:relative}li::before{content:"-";position:absolute;left:2px;color:#6e6e73}
 table{width:100%;border-collapse:collapse;font-size:13.5px}th{text-align:left;color:#6e6e73;font-size:12.5px;border-bottom:1px solid #1c1c1e}th,td{padding:7px 10px 7px 0;vertical-align:top}td{border-bottom:1px solid #e6e6e3}

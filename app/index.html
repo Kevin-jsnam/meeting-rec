@@ -15,13 +15,16 @@
 <link rel="manifest" href="manifest.json">
 <title>회의록</title>
 <style>
+@font-face { font-family: "KoPub"; font-weight: 100 399; src: local("KoPubWorldDotum Light"), local("KoPubWorldDotumLight"), url("https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_two@1.0/KoPubDotumMedium.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "KoPub"; font-weight: 400 599; src: local("KoPubWorldDotum Medium"), local("KoPubWorldDotumMedium"), url("https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_two@1.0/KoPubDotumMedium.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "KoPub"; font-weight: 600 900; src: local("KoPubWorldDotum Bold"), local("KoPubWorldDotumBold"), url("https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_two@1.0/KoPubDotumMedium.woff") format("woff"); font-display: swap; }
 :root {
   --bg: #ffffff; --list: #f7f7f5; --line: #e6e6e3; --line2: #efefec; --fg: #1c1c1e; --muted: #6e6e73; --faint: #a1a1a6;
   --accent: #c98a00; --accent-soft: #fbf0cf; --sel: #f6e7b4; --danger: #d93025;
   --hl: #1f3f8f; --neg: #b3261e; --neg-bg: #fbe4e1; --pos: #1d4fb8; --pos-bg: #e1eafb;
   --n1: #fff4b8; --n2: #ffd9cf; --n3: #d6f0d8; --n4: #d6e6ff; --n5: #ece0ff;
   --q1: #d93025; --q2: #2f6fde; --q3: #c98a00; --q4: #8e8e93;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", system-ui, sans-serif;
+  --font: "KoPub", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
@@ -837,7 +840,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612032130"></script>
-<script src="app.js?v=202612032130"></script>
+<script src="shim.js?v=202612041000"></script>
+<script src="app.js?v=202612041000"></script>
 </body>
 </html>
