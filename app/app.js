@@ -2569,7 +2569,9 @@ async function makeTranscript(auto, noChain) {
    - 녹음을 마친 뒤 다른 화면으로 갔거나, 로그인 토큰이 끝나 실패한 회의도 다시 잡는다 */
 const Q = { running: false, auto: false, skip: new Set(), msg: "" };
 const ymd = (t) => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const formalTx = (t) => /\]\s*화자\s*\d+\s*:/.test(t || "");
+const formalTx = (t) => /\]\s*[^:\n\]]{1,20}\s*:/.test(t || "") && !/\]\s*발언\s*:/.test(t || "");
+// 크레딧 소진·사용량 한도 같은 오류는 다른 회의도 똑같이 실패하므로 그 자리에서 멈춘다
+const fatalAi = (e) => /credit|billing|quota|prepay|402|429|RESOURCE_EXHAUSTED|need_click|not_granted|need_ai/i.test(((e && e.message) || "") + " " + ((e && e.code) || ""));
 const needOrg = (m) => isMeeting(m) && !m.aiDone && !m.report && !!(m.audioId || m.hasTranscript) && !(LV.on && LV.mid === m.id)
   && Date.now() - (m.updatedAt || m.createdAt || 0) > 90000 && (m.date || "") >= ymd(Date.now() - 7 * 864e5) && (m.date || "") <= todayStr() && !Q.skip.has(m.id);
 const pendingOrg = () => S.meetings.filter(needOrg).sort((a, b) => ((a.date || "") + (a.time || "")).localeCompare((b.date || "") + (b.time || "")));
@@ -2579,7 +2581,7 @@ async function autoProcess(mid) {
   if (M.id !== mid || N.id !== mid || TX.busy || N.busy) return false;
   if (canTranscribe() && !formalTx(M.tx)) {
     const ok = await makeTranscript(true, true);
-    if (!ok && TX.err && /need_click|not_granted|need_ai/.test(TX.err.code || "")) return false;
+    if (!ok && TX.err && fatalAi(TX.err)) { Q.halt = /credit|billing|prepay|402/i.test(TX.err.message || "") ? "Gemini 선불 크레딧이 바닥나 정리를 멈췄습니다. AI Studio에서 충전한 뒤 홈의 ‘모두 정리’를 눌러 주세요" : "AI 연결 문제로 정리를 멈췄습니다. 홈의 ‘모두 정리’를 눌러 다시 시도해 주세요"; toast(Q.halt, 10000); return false; }
   }
   if (M.id !== mid || N.id !== mid) return false;
   const ty = (M.data && M.data.mtype) || "일반 회의";
@@ -2593,7 +2595,8 @@ async function waitOpen(mid) {
   return M.id === mid;
 }
 async function runOrgQueue(auto) {
-  if (Q.running || LV.on) return;
+  if (Q.running || LV.on || (auto && Q.halt)) return;
+  if (!auto) Q.halt = null;
   if (!(MNW.aiReady && MNW.aiReady())) { toast("먼저 계정 메뉴(사람 아이콘)에서 ‘AI 정리·요약’을 켜 주세요", 5000); return; }
   if (!auto) { const ok = await MNW.aiConnect(); if (!ok) { toast("Google 연결 창이 막혔습니다. 팝업을 허용하고 다시 눌러 주세요", 6000); return; } }
   const list = pendingOrg(); if (!list.length) return;
@@ -2607,6 +2610,7 @@ async function runOrgQueue(auto) {
       go("note", m.id);
       if (!(await waitOpen(m.id))) break;           // 사용자가 다른 화면으로 가면 멈춘다
       const ok = await autoProcess(m.id);
+      if (Q.halt) break;
       if (ok) n++; else Q.skip.add(m.id);             // 같은 회의를 계속 다시 시도하지 않게(새로고침하면 다시 시도)
       if (S.sel !== m.id) break;
     }
@@ -2618,7 +2622,7 @@ async function runOrgQueue(auto) {
 }
 // 정리 안 된 회의를 열면, 또는 홈에 있을 때 토큰이 살아 있으면 알아서 정리한다
 function maybeAutoOrg(m) {
-  if (Q.running || LV.on || TX.busy || N.busy || !canWrite) return;
+  if (Q.running || Q.halt || LV.on || TX.busy || N.busy || !canWrite) return;
   if (!(MNW.aiReady && MNW.aiReady() && MNW.aiTokOk && MNW.aiTokOk())) return;
   if (m) { if (needOrg(m) && M.id === m.id) { Q.running = true; autoProcess(m.id).then(ok => { if (!ok) Q.skip.add(m.id); }).finally(() => { Q.running = false; }); } return; }
   if (S.pane === "home" && !Q.homeAuto && pendingOrg().length) { Q.homeAuto = true; setTimeout(() => { if (S.pane === "home" && !Q.running) runOrgQueue(true); }, 2500); }
@@ -2677,7 +2681,7 @@ function renderHome() {
   const pendBox = pend.length ? h("div", { class: "hpanel pend" }, h("div", { class: "hp-h" }, h("b", {}, `정리 안 된 회의 ${pend.length}건`),
       h("button", { type: "button", class: "lnk", disabled: Q.running || !canWrite, onclick: () => { Q.skip.clear(); runOrgQueue(false); } }, Q.running ? "정리 중…" : "모두 정리")),
     ...pend.map(m => h("div", { class: "prow" }, h("button", { type: "button", class: "lnk", onclick: () => go("note", m.id) }, m.title || "회의"), h("span", { class: "hint" }, `${fmtDate(m.date).replace(/ \(.\)/, "")} ${m.time || ""}`))),
-    Q.msg ? h("p", { class: "hint" }, Q.msg) : null) : null;
+    (Q.halt || Q.msg) ? h("p", { class: "hint", style: Q.halt ? "color:var(--danger)" : "" }, Q.halt || Q.msg) : null) : null;
   if (pend.length) maybeAutoOrg();
   const left = h("div", { class: "hcol" }, pendBox,
     sec("오늘", todayM, false, "오늘 회의가 없습니다. ‘새 회의’로 안건부터 적어 두세요."),
