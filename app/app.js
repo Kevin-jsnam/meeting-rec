@@ -2754,4 +2754,19 @@ async function boot() {
   sub("meetings"); sub("actions"); sub("ideas");
 }
 renderList(); renderPane(true); boot();
+/* 새 버전이 배포되면, 녹음·정리 중이 아니고 회의를 펴 놓지 않았을 때 알아서 새로고침한다 (2026-12-06) */
+(() => {
+  const cur = (document.querySelector('script[src*="app.js?v="]') || {}).src || "";
+  const v0 = (cur.match(/\?v=(\w+)/) || [])[1]; if (!v0 || !/^https:/.test(location.href)) return;
+  let newer = null;
+  const idle = () => !LV.on && !TX.busy && !N.busy && !Q.running && !popEl && S.pane !== "note" && !(window.MNW && MNW.recState && MNW.recState() !== "idle");
+  const check = async () => {
+    try {
+      if (!newer) { const t = await (await fetch(location.pathname + "?nc=" + Date.now(), { cache: "no-store" })).text(); const v = (t.match(/app\.js\?v=(\w+)/) || [])[1]; if (v && v !== v0) newer = v; }
+      if (newer && idle()) location.reload();
+    } catch {}
+  };
+  setInterval(check, 5 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+})();
 })();
