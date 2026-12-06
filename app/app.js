@@ -2519,7 +2519,7 @@ function drawPanel() {
   const cnt = {}; turns.forEach(t => { if (t.who) cnt[t.who] = (cnt[t.who] || 0) + t.say.length; }); const tot = Object.values(cnt).reduce((a, b) => a + b, 0) || 1;
   const q = h("input", { type: "search", class: "tp-q", placeholder: "대본에서 검색", value: M.txQ, "aria-label": "대본 검색", oninput: (e) => { M.txQ = e.target.value.trim(); drawList(); } });
   const target = h("select", { class: "tp-target", "aria-label": "넣을 안건", onchange: (e) => { M.sel = +e.target.value; markSel(); } }, ...M.data.agenda.map((a, i) => h("option", { value: i, selected: i === M.sel }, `${i + 1}. ${a.title || "제목 없는 안건"}`)));
-  const rename = who.length ? h("details", { class: "tp-ren" }, h("summary", {}, "화자 이름 바꾸기"), ...who.map(w => h("label", {}, h("span", { class: "dot2", style: `background:${col(w)}` }), h("input", { type: "text", value: w, "aria-label": w + " 이름", disabled: !canWrite, onchange: (e) => renameSpeaker(w, e.target.value.trim()) })))) : null;
+  const rename = who.length ? h("details", { class: "tp-ren" }, h("summary", {}, "화자 이름 바꾸기"), h("button", { type: "button", class: "lnk", style: "font-size:12px;margin:2px 0 4px", onclick: (e) => voiceMenu(e.currentTarget) }, "기억한 목소리 보기"), ...who.map(w => h("label", {}, h("span", { class: "dot2", style: `background:${col(w)}` }), h("input", { type: "text", value: w, "aria-label": w + " 이름", disabled: !canWrite, onchange: (e) => renameSpeaker(w, e.target.value.trim()) })))) : null;
   const list = h("div", { class: "tp-list" });
   const drawList = () => {
     const xs = turns.filter(t => !M.txQ || (t.say + t.who).includes(M.txQ));
@@ -2552,7 +2552,10 @@ async function makeTranscript(auto, noChain) {
   const mid = M.id; TX.busy = true; TX.mid = mid; TX.st = auto ? "녹음이 끝나 정식 대본을 만드는 중…" : "준비 중…"; drawPanel();
   const prog = (t) => { TX.st = t; if (M.id === mid) { const el = M.dom && M.dom.panel && M.dom.panel.querySelector(".tx-st"); if (el) el.textContent = t; } };
   try {
-    const r = await MNW.transcribe(mid, { people: (M.id === mid ? M.data.people : []), onProgress: prog });
+    const ppl = (M.id === mid ? M.data.people : []);
+    const voices = await voicesFor(ppl);
+    if (voices.length) prog(`목소리 샘플 ${voices.length}명과 함께 보내는 중…`);
+    const r = await MNW.transcribe(mid, { people: ppl, voices, onProgress: prog });
     if (M.id !== mid) { await db.doc("transcripts/" + mid).set({ text: r.text.slice(0, MAX_TX), truncated: r.text.length > MAX_TX }); await db.doc("meetings/" + mid).update({ hasTranscript: true, txStatus: "done", updatedAt: Date.now() }); toast("정식 대본을 만들어 저장했습니다"); return; }
     M.tx = r.text; M.txEdit = false; await flushTx(); done = true;
     toast(r.truncated ? "대본이 길어 앞부분까지만 만들었습니다. 나머지는 ‘고치기’로 붙여 주세요" : "화자별 정식 대본을 넣었습니다. ‘화자 이름 바꾸기’로 이름을 붙이세요", 5000);
@@ -2628,8 +2631,44 @@ function maybeAutoOrg(m) {
   if (S.pane === "home" && !Q.homeAuto && pendingOrg().length) { Q.homeAuto = true; setTimeout(() => { if (S.pane === "home" && !Q.running) runOrgQueue(true); }, 2500); }
 }
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
+/* 목소리 샘플 저장소: voices/<id> = { name, clips:[{b64,mime,dur,mid,at}] } · 사람마다 최근 3개 */
+const VOICE_MAX = 3;
+const voiceId = (n) => "v_" + Array.from(String(n)).map(c => c.charCodeAt(0).toString(36)).join("").slice(0, 120);
+async function loadVoices() { try { const s = await db.collection("voices").get(); return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(v => v.name && (v.clips || []).length); } catch { return []; } }
+async function voicesFor(people) {
+  const all = await loadVoices(); if (!all.length) return [];
+  const ppl = (people || []).filter(Boolean);
+  const hit = ppl.length ? all.filter(v => ppl.includes(v.name)) : [];
+  const pick = (hit.length ? hit : all).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 8);
+  return pick.map(v => ({ name: v.name, clips: (v.clips || []).slice(-2) }));
+}
+const tsSec = (ts) => String(ts).split(":").map(Number).reduce((a, x) => a * 60 + x, 0);
+async function learnVoice(mid, name) {
+  if (!name || /^화자\s*\d+$/.test(name) || !(window.MNW && MNW.voiceClip && MNW.hasAudio && MNW.hasAudio(mid))) return;
+  const L = String(M.tx).split("\n").map(l => l.match(/^\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*([^:\]]{1,20}?)\s*[:：]\s*(.+)$/)).filter(Boolean).map(m => ({ t: tsSec(m[1]), who: m[2].trim(), say: m[3] }));
+  const segs = [];
+  L.forEach((x, i) => { if (x.who !== name) return; const nx = L[i + 1]; const d = (nx ? nx.t : x.t + 12) - x.t; if (d >= 5) segs.push({ s: x.t + 0.3, d: Math.min(d - 0.6, 14), len: x.say.length }); });
+  if (!segs.length) return;
+  segs.sort((a, b) => b.d - a.d || b.len - a.len);
+  const want = segs.slice(0, 2);
+  toast(`‘${name}’ 목소리 샘플을 저장하는 중… (약 ${Math.round(want.reduce((a, x) => a + x.d, 0))}초)`, 4000);
+  const clips = [];
+  for (const g of want) { try { const c = await MNW.voiceClip(mid, g.s, g.d); clips.push({ ...c, mid, at: Date.now() }); } catch (e) { console.warn("voice", e); } }
+  if (!clips.length) { toast("목소리 샘플을 저장하지 못했습니다", 3000); return; }
+  const id = voiceId(name), ref = db.doc("voices/" + id);
+  let cur = []; try { const s = await ref.get(); if (s.exists) cur = (s.data().clips || []).filter(c => c.mid !== mid); } catch {}
+  await ref.set({ name, clips: [...cur, ...clips].slice(-VOICE_MAX), updatedAt: Date.now(), createdAt: Date.now() });
+  toast(`‘${name}’ 목소리를 기억했습니다. 다음 대본부터 이 목소리에 이름을 붙입니다`, 4500);
+  if (M.id === mid) drawPanel();
+}
+async function voiceMenu(anchor) {
+  const vs = await loadVoices();
+  openPop(anchor, [h("div", { class: "hint", style: "padding:6px 10px;max-width:260px" }, vs.length ? "대본을 만들 때 이 목소리들과 비교해 이름을 붙입니다. 틀리게 붙으면 지우고 다시 이름을 바꿔 주세요." : "아직 기억한 목소리가 없습니다. 정식 대본에서 ‘화자 1’을 사람 이름으로 바꾸면 그 사람 목소리를 기억합니다."),
+    ...vs.map(v => h("button", { type: "button", onclick: async () => { closePop(); try { await db.doc("voices/" + v.id).delete(); toast(`‘${v.name}’ 목소리를 지웠습니다`); } catch { toast("지우지 못했습니다"); } } }, `${v.name} · 샘플 ${(v.clips || []).length}개 — 지우기`))], "menu");
+}
 function renameSpeaker(old, nw) {
   if (!nw || nw === old) return;
+  setTimeout(() => { if (M.id) learnVoice(M.id, nw); }, 600);
   const re = new RegExp("^(\\s*(?:\\[[^\\]]+\\]\\s*)?)" + old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s*[:：])");
   M.tx = M.tx.split("\n").map(l => l.replace(re, "$1" + nw + "$2")).join("\n");
   if (!M.data.people.includes(nw) && !/^화자\s*\d+$/.test(nw)) M.data.people.push(nw), schedMeeting(), buildForm();

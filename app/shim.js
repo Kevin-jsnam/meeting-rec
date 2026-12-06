@@ -14,7 +14,7 @@ const SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
 // AI(Gemini)는 API 키 없이 로그인 토큰으로 부른다. 요금은 회사 GCP 프로젝트로 청구
 const GEN = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever";
 const GEN_PROJECT = "theconst-meeting-notes";
-const BIG = new Set(["photos", "inks", "transcripts"]); // 문서마다 파일 하나
+const BIG = new Set(["voices", "photos", "inks", "transcripts"]); // 문서마다 파일 하나
 const LS = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
@@ -556,6 +556,42 @@ async function audioFor(mid) {
   const b = await r.blob();
   return b.type && b.type !== "application/octet-stream" ? b : new Blob([b], { type: /\.webm$/i.test(m.audioName || "") ? "audio/webm" : "audio/mp4" });
 }
+/* 목소리 샘플 (2026-12-06): 회의 녹음에서 한 사람이 말한 구간을 잘라 저장해 두고, 다음 대본을 만들 때 함께 보낸다 */
+W.voiceClip = async function voiceClip(mid, start, dur) {
+  const blob = await audioFor(mid);
+  const url = URL.createObjectURL(blob);
+  const a = new Audio(); a.src = url; a.preload = "auto";
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    await new Promise((ok, no) => { a.onloadedmetadata = ok; a.onerror = () => no(new Error("녹음을 열지 못했습니다")); setTimeout(() => no(new Error("녹음을 여는 데 오래 걸립니다")), 20000); });
+    const src = ac.createMediaElementSource(a), dst = ac.createMediaStreamDestination(); src.connect(dst);
+    const mime = aiMime(), chunks = [];
+    const r = new MediaRecorder(dst.stream, mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 });
+    r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    a.currentTime = Math.max(0, start);
+    await new Promise((ok) => { a.onseeked = ok; setTimeout(ok, 3000); });
+    if (ac.state === "suspended") { try { await ac.resume(); } catch {} }
+    const done = new Promise((ok) => { r.onstop = ok; });
+    r.start(); await a.play();
+    await new Promise((ok) => setTimeout(ok, Math.max(1, dur) * 1000));
+    a.pause(); r.stop(); await done;
+    const out = new Blob(chunks, { type: (r.mimeType || mime || "audio/webm").split(";")[0] });
+    if (out.size < 2000) throw new Error("샘플이 비었습니다");
+    return { b64: await b64(out), mime: gemMime(out.type), dur };
+  } finally { try { a.pause(); } catch {} URL.revokeObjectURL(url); try { ac.close(); } catch {} }
+};
+function voiceParts(opt) {
+  const vs = (opt && opt.voices) || [], parts = [];
+  for (const v of vs) {
+    const cl = (v.clips || []).filter((c) => c && c.b64);
+    if (!cl.length) continue;
+    parts.push({ text: `[목소리 샘플] 다음 음성은 '${v.name}'의 목소리다.` });
+    cl.forEach((c) => parts.push({ inlineData: { mimeType: c.mime || "audio/webm", data: c.b64 } }));
+  }
+  if (parts.length) parts.push({ text: "[목소리 샘플 끝] 여기부터가 받아 적을 회의 녹음이다." });
+  return parts;
+}
+const voiceNames = (opt) => ((opt && opt.voices) || []).filter((v) => (v.clips || []).length).map((v) => v.name);
 const gemMime = (t) => { t = String(t || "").split(";")[0]; return t === "audio/webm" ? "video/webm" : t === "audio/mp4" || t === "audio/x-m4a" ? "audio/mp4" : (t || "audio/mp4"); };
 async function gemUpload(blob, mime, prog) {
   const GA = await genAuth();
@@ -610,16 +646,17 @@ W.transcribe = async function transcribe(mid, opt = {}) {
   if (blob.size > (window.__SEG_MIN || 18e6) && segs && segs.length) return transcribeSegs(segs, opt, GA, prog);
   if (blob.size > 70e6) throw Object.assign(new Error("녹음이 너무 길어(약 " + Math.round(blob.size / 1e6) + "MB) 한 번에 AI로 보낼 수 없습니다. 이 녹음은 자막과 메모로 ✦ 정리를 눌러 정리해 주세요. 다음 녹음부터는 녹음을 마친 화면에서 바로 대본을 만들면 나눠서 보냅니다"), { code: "too_big" });
   const mime = gemMime(blob.type);
-  const prompt = txPrompt(opt.people);
-  const body = (part) => ({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
+  const prompt = txPrompt(opt.people, "", voiceNames(opt));
+  const vp = voiceParts(opt);
+  const body = (part) => ({ contents: [{ role: "user", parts: [...vp, part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
   return transcribeOne(blob, mime, body, opt, GA, prog);
 };
-function txPrompt(people, extra) {
-  const ppl = (people || []).filter(Boolean);
+function txPrompt(people, extra, vnames) {
+  const ppl = (people || []).filter(Boolean), vn = (vnames || []).filter(Boolean);
   return `${extra || ""}이 녹음은 회의 녹음이다. 주로 한국어이고 영어가 섞여 있을 수 있다.
 들리는 그대로 받아 적어 대본을 만들어라.
 - 목소리로 화자를 구분해 "화자 1", "화자 2"처럼 번호를 붙인다. 같은 사람은 끝까지 같은 번호를 쓴다.
-${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 분명할 때만 그 이름을 쓰고, 조금이라도 불확실하면 번호를 쓴다.\n` : ""}- 영어로 말한 부분은 영어 그대로 적는다. 번역하지 않는다.
+${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 분명할 때만 그 이름을 쓰고, 조금이라도 불확실하면 번호를 쓴다.\n` : ""}${vn.length ? `- 앞에 붙인 목소리 샘플(${vn.join(", ")})과 같은 목소리면 그 이름을 쓴다. 목소리가 샘플과 다르거나 확실하지 않으면 번호를 쓴다. 샘플 음성 자체는 받아 적지 않는다.\n` : ""}- 영어로 말한 부분은 영어 그대로 적는다. 번역하지 않는다.
 - 한 줄 형식: [mm:ss] 화자 1: 말한 내용   (1시간이 넘으면 [h:mm:ss])
 - 화자가 바뀌거나 30초쯤 지나면 줄을 바꾼다. 시각은 녹음 시작부터의 시간이다.
 - 알아들을 수 없는 부분은 (안 들림)으로 쓰고 추측해서 채우지 않는다. 요약하거나 다듬지 않는다. 말버릇(음, 어)은 빼도 된다.
@@ -630,8 +667,9 @@ async function transcribeSegs(segs, opt, GA, prog) {
   for (let i = 0; i < segs.length; i++) {
     const sg = segs[i], off = Math.round(sg.off / 1000);
     const pre = segs.length > 1 ? `[긴 회의를 ${segs.length}개로 나눈 것 중 ${i + 1}번째 부분이다. 시각은 이 부분의 시작을 00:00으로 적는다.]\n${tail ? "[앞 부분 대본의 끝 — 같은 목소리에는 같은 화자 번호를 이어서 쓴다]\n" + tail + "\n[여기까지가 앞 부분]\n" : ""}` : "";
-    const prompt = txPrompt(opt.people, pre);
-    const body = (part) => ({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
+    const prompt = txPrompt(opt.people, pre, voiceNames(opt));
+    const vp = voiceParts(opt);
+    const body = (part) => ({ contents: [{ role: "user", parts: [...vp, part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
     const p2 = (t) => prog(`(${i + 1}/${segs.length}) ` + t);
     const r = await transcribeOne(sg.blob, gemMime(sg.blob.type), body, opt, GA, p2);
     const t = shiftTs(r.text, off); trunc = trunc || r.truncated;
