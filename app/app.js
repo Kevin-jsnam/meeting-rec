@@ -2541,7 +2541,7 @@ window.addEventListener("mnw-audio", (e) => {
   const mid = M.id;
   if (TX.auto === mid || !(MNW.aiReady && MNW.aiReady())) return;
   TX.auto = mid;
-  setTimeout(() => { if (M.id === mid && canTranscribe() && !TX.busy && !Q.running) { Q.running = true; autoProcess(mid).then(ok => { if (!ok) Q.skip.add(mid); }).finally(() => { Q.running = false; }); } }, 1500);
+  setTimeout(() => { if (M.id === mid && canTranscribe() && !TX.busy && !Q.running) { Q.running = true; autoProcess(mid).then(ok => { if (!ok) { Q.skip.add(mid); Q.skipAt = Date.now(); } }).finally(() => { Q.running = false; }); } }, 1500);
 });
 async function makeTranscript(auto, noChain) {
   auto = auto === true;
@@ -2570,7 +2570,7 @@ async function makeTranscript(auto, noChain) {
 }
 /* 회의가 끝났는데 정리가 안 된 회의를 찾아 대본 → 정리까지 마저 한다 (2026-12-04)
    - 녹음을 마친 뒤 다른 화면으로 갔거나, 로그인 토큰이 끝나 실패한 회의도 다시 잡는다 */
-const Q = { running: false, auto: false, skip: new Set(), msg: "" };
+const Q = { running: false, auto: false, skip: new Set(), msg: "", skipAt: 0, haltAt: 0 };
 const ymd = (t) => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const formalTx = (t) => /\]\s*[^:\n\]]{1,20}\s*:/.test(t || "") && !/\]\s*발언\s*:/.test(t || "");
 // 크레딧 소진·사용량 한도 같은 오류는 다른 회의도 똑같이 실패하므로 그 자리에서 멈춘다
@@ -2584,7 +2584,7 @@ async function autoProcess(mid) {
   if (M.id !== mid || N.id !== mid || TX.busy || N.busy) return false;
   if (canTranscribe() && !formalTx(M.tx)) {
     const ok = await makeTranscript(true, true);
-    if (!ok && TX.err && fatalAi(TX.err)) { Q.halt = /credit|billing|prepay|402/i.test(TX.err.message || "") ? "Gemini 선불 크레딧이 바닥나 정리를 멈췄습니다. AI Studio에서 충전한 뒤 홈의 ‘모두 정리’를 눌러 주세요" : "AI 연결 문제로 정리를 멈췄습니다. 홈의 ‘모두 정리’를 눌러 다시 시도해 주세요"; toast(Q.halt, 10000); return false; }
+    if (!ok && TX.err && fatalAi(TX.err)) { Q.halt = /credit|billing|prepay|402/i.test(TX.err.message || "") ? "Gemini 선불 크레딧이 바닥나 정리를 멈췄습니다. AI Studio에서 충전한 뒤 홈의 ‘모두 정리’를 눌러 주세요" : "AI 연결 문제로 정리를 멈췄습니다. 홈의 ‘모두 정리’를 눌러 다시 시도해 주세요"; Q.haltAt = Date.now(); toast(Q.halt, 10000); return false; }
   }
   if (M.id !== mid || N.id !== mid) return false;
   const ty = (M.data && M.data.mtype) || "일반 회의";
@@ -2614,7 +2614,7 @@ async function runOrgQueue(auto) {
       if (!(await waitOpen(m.id))) break;           // 사용자가 다른 화면으로 가면 멈춘다
       const ok = await autoProcess(m.id);
       if (Q.halt) break;
-      if (ok) n++; else Q.skip.add(m.id);             // 같은 회의를 계속 다시 시도하지 않게(새로고침하면 다시 시도)
+      if (ok) n++; else { Q.skip.add(m.id); Q.skipAt = Date.now(); }             // 같은 회의를 계속 다시 시도하지 않게(새로고침하면 다시 시도)
       if (S.sel !== m.id) break;
     }
   } finally {
@@ -2627,9 +2627,30 @@ async function runOrgQueue(auto) {
 function maybeAutoOrg(m) {
   if (Q.running || Q.halt || LV.on || TX.busy || N.busy || !canWrite) return;
   if (!(MNW.aiReady && MNW.aiReady() && MNW.aiTokOk && MNW.aiTokOk())) return;
-  if (m) { if (needOrg(m) && M.id === m.id) { Q.running = true; autoProcess(m.id).then(ok => { if (!ok) Q.skip.add(m.id); }).finally(() => { Q.running = false; }); } return; }
-  if (S.pane === "home" && !Q.homeAuto && pendingOrg().length) { Q.homeAuto = true; setTimeout(() => { if (S.pane === "home" && !Q.running) runOrgQueue(true); }, 2500); }
+  if (m) { if (needOrg(m) && M.id === m.id) { Q.running = true; autoProcess(m.id).then(ok => { if (!ok) { Q.skip.add(m.id); Q.skipAt = Date.now(); } }).finally(() => { Q.running = false; }); } return; }
+  if (S.pane === "home" && pendingOrg().length) setTimeout(() => { if (S.pane === "home" && !Q.running) runOrgQueue(true); }, 2500);
 }
+/* 상시 자동 정리 (2026-12-07): 앱이 열려 있으면 버튼 없이 계속 정리한다
+   - 45초마다 정리 안 된 회의를 찾는다. 홈 화면이거나, 3분 넘게 손을 안 댔거나, 탭이 뒤에 있으면 바로 정리
+   - Google 로그인(1시간)이 끝났으면 다음에 화면 아무 곳이나 누를 때 조용히 다시 받는다(팝업 차단 때문)
+   - 실패한 회의는 20분 뒤, 크레딧 부족으로 멈춘 것은 30분 뒤 다시 시도한다 */
+const AO = { last: Date.now(), tokAt: 0 };
+["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => document.addEventListener(ev, () => { AO.last = Date.now(); }, { capture: true, passive: true }));
+document.addEventListener("click", () => {
+  if (LV.on || Q.running || !(window.MNW && MNW.aiReady && MNW.aiReady()) || MNW.aiTokOk()) return;
+  if (Date.now() - AO.tokAt < 10 * 60000 || !pendingOrg().length) return;
+  AO.tokAt = Date.now(); MNW.aiConnect().then(ok => { if (ok) setTimeout(autoTick, 1500); });
+}, true);
+function autoTick() {
+  if (Q.skip.size && Date.now() - Q.skipAt > 20 * 60000) Q.skip.clear();
+  if (Q.halt && Date.now() - (Q.haltAt || 0) > 30 * 60000) Q.halt = null;
+  if (Q.running || Q.halt || LV.on || TX.busy || N.busy || !canWrite || !S.meetings) return;
+  if (!(window.MNW && MNW.aiReady && MNW.aiReady() && MNW.aiTokOk())) return;
+  if (!pendingOrg().length) return;
+  const idle = Date.now() - AO.last > 3 * 60000 || document.hidden;
+  if (S.pane === "home" || idle) runOrgQueue(true);
+}
+setInterval(() => { try { autoTick(); } catch (e) { console.warn("autoTick", e); } }, 45000);
 function hlQ(s, q) { if (!q) return s; const f = document.createDocumentFragment(); s.split(q).forEach((p, i, a) => { f.append(p); if (i < a.length - 1) f.append(h("mark", {}, q)); }); return f; }
 /* 목소리 샘플 저장소: voices/<id> = { name, clips:[{b64,mime,dur,mid,at}] } · 사람마다 최근 3개 */
 const VOICE_MAX = 3;
