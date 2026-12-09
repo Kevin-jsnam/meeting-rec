@@ -378,7 +378,7 @@ function recStart(meta, onLost) {
     .catch((e1) => { if (e1 && (e1.name === "NotAllowedError" || e1.name === "SecurityError")) throw e1; return navigator.mediaDevices.getUserMedia({ audio: true }); });
   return gum.then((stream) => {
     REC.stream = stream;
-    REC.mime = pickMime();
+    REC.mime = pickMime(); REC.mime0 = REC.mime;
     let recStream = stream; REC.boost = false;
     if (!isIOS && REC.ac && REC.ac.state === "running" && REC.ac.createMediaStreamDestination) {
       try {
@@ -397,7 +397,9 @@ function recStart(meta, onLost) {
     REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now(); REC.paused = false; REC.pausedMs = 0;
     REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
     bk.sess(REC.meta);
-    REC.rec.ondataavailable = (e) => { if (e.data && e.data.size) { REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = recElapsed(); bk.sess(REC.meta); } };
+    REC.parts = []; REC.recStream = recStream; REC.lastAt = Date.now(); REC.fixes = 0; REC.noteAt = 0;
+    REC.diag = { ua: navigator.userAgent.slice(0, 160), mime: REC.mime, boost: REC.boost, ios: isIOS, ac: REC.ac ? REC.ac.state : "none", n: 0, bytes: 0, ev: [] };
+    REC.rec.ondataavailable = onRecData; hookRec(REC.rec);
     const lost = () => { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); };
     const relink = async () => {
       for (let i = 0; i < 4; i++) {
@@ -423,6 +425,7 @@ function recStart(meta, onLost) {
     hook(stream);
     try { if (REC.ac) { const src = REC.ac.createMediaStreamSource(stream); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 512; src.connect(REC.an); } } catch { REC.an = null; }
     REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec(); meterLoop();
+    clearInterval(REC.wd); REC.wd = setInterval(recWatch, 5000);
     REC.aiSrc = recStream; REC.ai = { segs: [], cur: null }; W.lastSegs = null; W.lastSegsMid = "";
     if (!isIOS) { aiSegStart(); clearInterval(REC.aiT); REC.aiT = setInterval(() => { if (REC.st === "rec" && !REC.paused && REC.ai && REC.ai.cur && recElapsed() - REC.ai.cur.off >= AI_SEG_MS) { aiSegStop(); aiSegStart(); } }, 10000); }
     return true;
@@ -436,7 +439,7 @@ function recStop() {
   return new Promise((ok) => {
     if (REC.st !== "rec" || !REC.rec) { ok(null); return; }
     REC.st = "stopping";
-    clearInterval(REC.aiT);
+    clearInterval(REC.aiT); clearInterval(REC.wd);
     const segsP = aiSegStop().then(() => (REC.ai ? REC.ai.segs.slice() : []));
     const segMid = (REC.meta && REC.meta.mid) || "";
     W.lastSegsP = segsP.then((sg) => { W.lastSegs = sg.length ? sg : null; W.lastSegsMid = segMid; return W.lastSegs; });
@@ -446,22 +449,74 @@ function recStop() {
       try { REC.lock && REC.lock.release(); } catch {} REC.lock = null;
       const s = { ...REC.meta, dur: recElapsed(), done: true }; REC.paused = false;
       bk.sess(s);
-      const blob = new Blob(REC.chunks, { type: REC.mime.split(";")[0] });
-      REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; UI.rec();
+      const parts = [...(REC.parts || []), ...(REC.chunks.length ? [{ chunks: REC.chunks, mime: REC.mime }] : [])];
+      const blobs = parts.map((p) => new Blob(p.chunks, { type: p.mime.split(";")[0] })).filter((b) => b.size > 0);
+      const main = blobs.slice().sort((a, b) => b.size - a.size)[0];
+      const blob = main || new Blob([], { type: REC.mime.split(";")[0] });
+      s.extra = blobs.filter((b) => b !== main);
+      try { REC.diag.parts = parts.length; REC.diag.sizes = blobs.map((b) => b.size); if (s.mid && live("meetings/" + s.mid)) DB.doc("meetings/" + s.mid).update({ recDiag: { ...REC.diag, at: Date.now() } }).catch(() => {}); } catch {}
+      REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; REC.parts = []; UI.rec();
       W.lastBlob = blob; W.lastBlobMid = s.mid || "";
       try { window.dispatchEvent(new CustomEvent("mnw-audio", { detail: { mid: s.mid || "" } })); } catch {}
       setTimeout(() => askSave(s, blob), 400);
       ok(blob);
     };
-    try { REC.rec.stop(); } catch { REC.rec.onstop(); }
+    try { if (REC.rec.state === "inactive") REC.rec.onstop(); else REC.rec.stop(); } catch { REC.rec.onstop(); }
   });
 }
+/* 녹음 안전장치 (2026-12-09): 12/7~12/9 녹음 8건이 0바이트로 올라간 문제 대응
+   - 녹음기가 조용히 멈추거나(오류·오디오 처리 정지) 데이터가 25초 넘게 안 오면 새 녹음기로 이어 녹음한다
+   - 빈 파일은 올리지 않고, 진단 정보(recDiag)를 회의에 남긴다 */
+function onRecData(e) {
+  if (!e.data || !e.data.size) return;
+  REC.chunks.push(e.data); bk.chunk(REC.sid, e.data); REC.meta.dur = recElapsed(); bk.sess(REC.meta);
+  REC.lastAt = Date.now(); REC.diag.n++; REC.diag.bytes += e.data.size; REC.fixes = 0;
+}
+function recEv(t) { try { REC.diag.ev.push(Math.round(recElapsed() / 1000) + "s " + t); REC.diag.ev = REC.diag.ev.slice(-20); } catch {} }
+function hookRec(r) { r.onerror = (e) => { recEv("error " + ((e && e.error && e.error.name) || "")); setTimeout(() => recRestart("error"), 300); }; }
+function recWarn(t, ms) { if (Date.now() - (REC.noteAt || 0) < 90000) return; REC.noteAt = Date.now(); UI.note(t, ms || 8000); }
+function recRestart(why) {
+  if (REC.st !== "rec" || REC.restarting) return;
+  REC.restarting = true; REC.fixes = (REC.fixes || 0) + 1;
+  recEv("restart " + why + " ac=" + (REC.ac ? REC.ac.state : "none") + " st=" + (REC.rec ? REC.rec.state : "-"));
+  const old = REC.rec; let done = false;
+  const finish = () => {
+    if (done) return; done = true;
+    if (REC.chunks.length) REC.parts.push({ chunks: REC.chunks, mime: REC.mime });
+    REC.chunks = [];
+    if (REC.st !== "rec") { REC.restarting = false; return; }
+    const useBoost = REC.boost && REC.ac && REC.ac.state === "running" && REC.fixes < 2;
+    const st = useBoost ? REC.recStream : REC.stream;
+    try { REC.rec = new MediaRecorder(st, REC.mime0 ? { mimeType: REC.mime0, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); }
+    catch { try { REC.rec = new MediaRecorder(st); } catch { REC.restarting = false; recEv("restart fail"); recWarn("녹음이 멈췄습니다. 녹음을 끝내고 다시 시작해 주세요", 15000); return; } }
+    REC.mime = REC.rec.mimeType || REC.mime; REC.rec.ondataavailable = onRecData; hookRec(REC.rec);
+    try { REC.rec.start(4000); } catch { recEv("start fail"); }
+    if (!useBoost && !isIOS) { REC.aiSrc = st; try { aiSegStop().then(() => { if (REC.st === "rec") aiSegStart(); }); } catch {} }
+    REC.lastAt = Date.now(); REC.restarting = false;
+    recWarn(REC.fixes >= 3 ? "녹음이 저장되지 않고 있습니다. 녹음을 끝내고 페이지를 새로 고친 뒤 다시 시작해 주세요" : "녹음이 잠깐 멈춰 다시 이어서 녹음합니다", REC.fixes >= 3 ? 20000 : 6000);
+  };
+  try { if (old && old.state !== "inactive") { old.onstop = finish; old.stop(); setTimeout(finish, 3000); } else finish(); } catch { finish(); }
+}
+function recWatch() {
+  if (REC.st !== "rec") { clearInterval(REC.wd); return; }
+  if (REC.paused || REC.restarting) { REC.lastAt = Date.now(); return; }
+  const r = REC.rec, gap = Date.now() - (REC.lastAt || 0);
+  if (!r || r.state === "inactive") { recRestart("inactive"); return; }
+  if (gap > 12000) {
+    if (REC.ac && REC.ac.state === "suspended") { recEv("ac suspended → resume"); try { REC.ac.resume(); } catch {} }
+    try { r.requestData(); } catch {}
+  }
+  if (gap > 25000) recRestart("no data " + Math.round(gap / 1000) + "s");
+}
+W.recDiag = () => REC.diag;
 function askSave(s, blob) {
+  if (!blob || !blob.size) { bk.drop(s.id); UI.note("이번 녹음은 소리가 저장되지 않았습니다(파일이 비어 있음). 자막과 메모로 정리합니다. 다음 녹음 전에 페이지를 새로 고쳐 주세요", 15000); return; }
   const min = Math.max(1, Math.round((s.dur || 0) / 60000));
   const name = prompt(`녹음(약 ${min}분)을 구글 드라이브에 저장할까요?\n\n저장하려면 파일 이름을 확인하고 ‘확인’,\n저장하지 않으려면 ‘취소’를 누르세요.\n(저장하지 않아도 이 화면을 닫기 전까지는 ‘정식 대본 만들기’를 쓸 수 있습니다)`, recBase(s));
   if (name === null) { bk.drop(s.id); UI.note("녹음 파일은 저장하지 않았습니다", 4000); return; }
   s.fname = safeName(name.replace(/\.(m4a|webm|mp4)$/i, "")) || recBase(s);
-  upAudio(s, blob);
+  const extra = s.extra || []; delete s.extra;
+  upAudio(s, blob).then(async () => { for (let i = 0; i < extra.length; i++) await upAudio({ ...s, fname: s.fname + " (조각 " + (i + 2) + ")", noLink: true }, extra[i]); });
 }
 W.recState = () => REC.st;
 // 상단 녹음 버튼의 소리 막대(7개)와 경과 시간
@@ -513,6 +568,7 @@ async function ensureRecFolder(tok) {
 }
 const UP = { busy: false };
 async function upAudio(s, blob, interactive) {
+  if (!blob || !blob.size) { UI.note("녹음 파일이 비어 있어 드라이브에 올리지 않았습니다", 8000); return; }
   const name = recName(s), mime = blob.type || (s.ext === "m4a" ? "audio/mp4" : "audio/webm");
   UP.busy = true; UI.up(0, name);
   try {
@@ -534,8 +590,8 @@ async function upAudio(s, blob, interactive) {
     };
     let res;
     try { res = await go(); } catch (e) { if (e.code !== "folder") throw e; LS.set("mnw.recFolder", null); folder = await ensureRecFolder(tok); res = await go(); }
-    bk.drop(s.id);
-    if (s.mid && live("meetings/" + s.mid)) { try { await DB.doc("meetings/" + s.mid).update({ audioName: name, audioId: res.id || "", audioAt: Date.now(), updatedAt: Date.now() }); } catch {} }
+    if (!s.noLink) bk.drop(s.id);
+    if (s.mid && !s.noLink && live("meetings/" + s.mid)) { try { await DB.doc("meetings/" + s.mid).update({ audioName: name, audioId: res.id || "", audioAt: Date.now(), updatedAt: Date.now() }); } catch {} }
     UI.upDone(`녹음 파일을 드라이브 ‘${folder.name}’에 올렸습니다 · ${name}`);
     try { window.dispatchEvent(new CustomEvent("mnw-audio", { detail: { mid: s.mid || "" } })); } catch {}
     W.lastUpload = { name, folder: folder.name, id: res.id };
