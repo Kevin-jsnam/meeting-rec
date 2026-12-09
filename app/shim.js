@@ -373,6 +373,7 @@ function recStart(meta, onLost) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return Promise.reject(Object.assign(new Error("이 브라우저는 녹음을 지원하지 않습니다. 아이패드는 사파리, 노트북은 크롬·엣지를 써 주세요."), { code: "unsupported" }));
   if (REC.st !== "idle") return Promise.reject(Object.assign(new Error("이미 녹음 중입니다"), { code: "busy" }));
   REC.st = "starting";
+  try { dirGet().then((h) => { if (h) dirPerm(h, true); }); } catch {}
   try { REC.ac = new (window.AudioContext || window.webkitAudioContext)(); REC.ac.resume && REC.ac.resume(); } catch { REC.ac = null; }
   const gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } })
     .catch((e1) => { if (e1 && (e1.name === "NotAllowedError" || e1.name === "SecurityError")) throw e1; return navigator.mediaDevices.getUserMedia({ audio: true }); });
@@ -397,7 +398,7 @@ function recStart(meta, onLost) {
     REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now(); REC.paused = false; REC.pausedMs = 0;
     REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
     bk.sess(REC.meta);
-    REC.parts = []; REC.recStream = recStream; REC.lastAt = Date.now(); REC.fixes = 0; REC.noteAt = 0; REC.rawOnly = false; REC.firstFix = false; REC.lastCt = undefined;
+    REC.parts = []; REC.recStream = recStream; REC.lastAt = Date.now(); REC.fixes = 0; REC.noteAt = 0; REC.rawOnly = false; REC.firstFix = false; REC.lastCt = undefined; REC.ckAt = 0;
     REC.diag = { ua: navigator.userAgent.slice(0, 160), mime: REC.mime, boost: REC.boost, ios: isIOS, ac: REC.ac ? REC.ac.state : "none", n: 0, bytes: 0, ev: [] };
     REC.rec.ondataavailable = onRecData; hookRec(REC.rec);
     const lost = () => { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); };
@@ -467,6 +468,7 @@ function recStop() {
       REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; REC.parts = []; UI.rec();
       W.lastBlob = blob; W.lastBlobMid = s.mid || "";
       try { window.dispatchEvent(new CustomEvent("mnw-audio", { detail: { mid: s.mid || "" } })); } catch {}
+      if (blob.size) saveLocal(recName(s), blob).then((ok) => { if (ok) { UI.note("녹음을 PC 백업 폴더에 먼저 저장했습니다", 3500); dropPart(s); } });
       setTimeout(() => askSave(s, blob), 400);
       ok(blob);
     };
@@ -526,8 +528,51 @@ function recWatch() {
     try { r.requestData(); } catch {}
   }
   if (gap > 25000) recRestart("no data " + Math.round(gap / 1000) + "s");
+  if (Date.now() - (REC.ckAt || REC.t0) > 300000 && (REC.chunks.length || (REC.parts || []).length)) {
+    REC.ckAt = Date.now();
+    const all = [...(REC.parts || []).flatMap((p) => p.chunks), ...REC.chunks];
+    saveLocal(partName(REC.meta), new Blob(all, { type: REC.mime.split(";")[0] }), true).then((ok) => { if (ok) recEv("checkpoint " + all.length); });
+  }
 }
 W.recDiag = () => REC.diag;
+/* 오프라인·절전 대비 (2026-12-10): 노트북을 덮어 와이파이가 끊겨도 녹음을 잃지 않게
+   - 녹음 중 5분마다, 멈출 때 바로 PC 백업 폴더에 파일로 저장(네트워크 필요 없음)
+   - 드라이브 업로드는 올라간 크기를 확인하고, 실패하면 기기에 보관한 채 인터넷이 돌아오면 자동으로 다시 올림 */
+const DIRK = "__dir";
+const UPQ = new Map();
+const upKey = (s) => s.id + (s.noLink ? ":" + (s.fname || "") : "");
+const partName = (m) => `${safeName((m && m.title) || "회의")} ${(m && m.d) || ""} 녹음중.part.${(m && m.ext) || "m4a"}`;
+async function dirGet() { try { const r = await itx(["rsess"], "readonly", (t) => t.objectStore("rsess").get(DIRK)); return (r && r.h) || null; } catch { return null; } }
+async function dirPerm(h, ask) { try { let p = await h.queryPermission({ mode: "readwrite" }); if (p !== "granted" && ask) p = await h.requestPermission({ mode: "readwrite" }); return p === "granted"; } catch { return false; } }
+W.pickBackupDir = async () => {
+  if (!window.showDirectoryPicker) { UI.note("이 브라우저는 PC 폴더 저장을 지원하지 않습니다 (노트북 크롬·엣지에서 가능)", 6000); return; }
+  try {
+    const h = await window.showDirectoryPicker({ id: "mnw-rec", mode: "readwrite", startIn: "documents" });
+    await itx(["rsess"], "readwrite", (t) => t.objectStore("rsess").put({ id: DIRK, h, name: h.name }));
+    LS.set("mnw.bkdir", h.name); UI.note(`이제 녹음을 PC ‘${h.name}’ 폴더에도 저장합니다`, 5000); UI.menuRefresh();
+  } catch (e) { if (!e || e.name !== "AbortError") UI.note("폴더를 고르지 못했습니다", 4000); }
+};
+let dirWarned = 0;
+async function saveLocal(name, blob, quiet) {
+  const h = await dirGet(); if (!h) return false;
+  if (!(await dirPerm(h, !quiet))) { if (!quiet && Date.now() - dirWarned > 600000) { dirWarned = Date.now(); UI.note("PC 백업 폴더 저장 권한이 꺼져 있습니다. 계정 메뉴 → ‘녹음 PC 백업 폴더’를 다시 눌러 주세요", 9000); } return false; }
+  try {
+    let nm = name;
+    if (!quiet) { for (let i = 2; i < 50; i++) { try { await h.getFileHandle(nm); nm = name.replace(/(\.[^.]+)$/, ` (${i})$1`); } catch { break; } } }
+    const fh = await h.getFileHandle(nm, { create: true }); const w = await fh.createWritable(); await w.write(blob); await w.close();
+    return true;
+  } catch (e) { console.warn("local save", e); if (!quiet) UI.note("PC 폴더에 저장하지 못했습니다: " + ((e && e.message) || e), 6000); return false; }
+}
+async function dropPart(m) { try { const h = await dirGet(); if (h && (await dirPerm(h, false))) await h.removeEntry(partName(m)); } catch {} }
+function localDone() {}
+async function upRetry() {
+  if (!UPQ.size || UP.busy || !navigator.onLine || !tokValid()) return;
+  for (const [k, v] of [...UPQ]) { if (!UPQ.has(k)) continue; await upAudio(v.s, v.blob, false); if (!navigator.onLine || !tokValid()) break; }
+}
+window.addEventListener("online", () => setTimeout(upRetry, 3000));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(upRetry, 2000); });
+setInterval(() => { upRetry(); }, 60000);
+W.upPending = () => UPQ.size;
 function askSave(s, blob) {
   if (!blob || !blob.size) { bk.drop(s.id); UI.note("이번 녹음은 소리가 저장되지 않았습니다(파일이 비어 있음). 자막과 메모로 정리합니다. 다음 녹음 전에 페이지를 새로 고쳐 주세요", 15000); return; }
   const min = Math.max(1, Math.round((s.dur || 0) / 60000));
@@ -594,7 +639,7 @@ async function upAudio(s, blob, interactive) {
     const tok = await getToken(!!interactive);
     let folder = await ensureRecFolder(tok);
     const go = async () => {
-      const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name", { method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime }, body: JSON.stringify({ name, parents: [folder.id] }) });
+      const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size", { method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime }, body: JSON.stringify({ name, parents: [folder.id] }) });
       if (r.status === 404 || r.status === 403) { const e = new Error("folder"); e.code = "folder"; throw e; }
       if (r.status === 401) { AUTH.tok = ""; throw Object.assign(new Error("로그인이 만료됐습니다"), { code: "need_click" }); }
       if (!r.ok) throw new Error("업로드 준비 실패 (" + r.status + ")");
@@ -609,14 +654,23 @@ async function upAudio(s, blob, interactive) {
     };
     let res;
     try { res = await go(); } catch (e) { if (e.code !== "folder") throw e; LS.set("mnw.recFolder", null); folder = await ensureRecFolder(tok); res = await go(); }
+    // 올라간 크기가 원본과 다르면(절전·네트워크 끊김 등) 실패로 보고, 잘못 올라간 파일은 지우고 기기 보관본으로 다시 올린다
+    const got = Number(res.size || 0);
+    if (res.id && got !== blob.size) {
+      try { await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(res.id), { method: "DELETE", headers: { Authorization: "Bearer " + tok } }); } catch {}
+      throw Object.assign(new Error(`업로드가 끝까지 되지 않았습니다 (올라간 ${got}바이트 / 원본 ${blob.size}바이트)`), { code: "partial" });
+    }
+    UPQ.delete(upKey(s));
     if (!s.noLink) bk.drop(s.id);
+    if (!s.noLink) localDone(s);
     if (s.mid && !s.noLink && live("meetings/" + s.mid)) { try { await DB.doc("meetings/" + s.mid).update({ audioName: name, audioId: res.id || "", audioAt: Date.now(), updatedAt: Date.now() }); } catch {} }
     UI.upDone(`녹음 파일을 드라이브 ‘${folder.name}’에 올렸습니다 · ${name}`);
     try { window.dispatchEvent(new CustomEvent("mnw-audio", { detail: { mid: s.mid || "" } })); } catch {}
     W.lastUpload = { name, folder: folder.name, id: res.id };
   } catch (e) {
     console.warn("upload", e);
-    UI.upFail(s, blob, (e && e.message) || String(e));
+    UPQ.set(upKey(s), { s, blob });
+    UI.upFail(s, blob, ((e && e.message) || String(e)) + " · 인터넷이 다시 연결되면 자동으로 올립니다");
   } finally { UP.busy = false; }
 }
 /* 녹음 → 화자별 정식 대본 (Gemini가 음성을 직접 듣고 받아 적음) */
@@ -775,11 +829,12 @@ async function transcribeOne(blob, mime, body, opt, GA, prog) {
 };
 function saveFile(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
 async function checkLeftovers() {
-  const list = (await bk.all()).filter((s) => s.id !== REC.sid);
+  const list = (await bk.all()).filter((s) => s.id !== REC.sid && s.id !== DIRK);
   for (const s of list.sort((a, b) => b.started - a.started)) {
     const parts = await bk.chunks(s.id);
     if (!parts.length) { bk.drop(s.id); continue; }
     const blob = new Blob(parts, { type: (s.mime || "audio/mp4").split(";")[0] });
+    UPQ.set(upKey(s), { s, blob }); setTimeout(upRetry, 4000);
     UI.upFail(s, blob, `올리지 못한 녹음이 있습니다 (${s.d} ${s.title}, 약 ${Math.max(1, Math.round((s.dur || 0) / 60000))}분)`, true);
     break;
   }
@@ -965,6 +1020,7 @@ const UI = (() => {
       el("div", { class: "grp" },
         row("드라이브와 맞추기", t, () => SYNC.run(true), "sync"),
         row("녹음 저장 폴더", rf ? rf.name : "첫 녹음 때 고름", () => W.pickRecFolder()),
+        window.showDirectoryPicker ? row("녹음 PC 백업 폴더", LS.get("mnw.bkdir") || "지정 안 함 — 눌러서 지정", () => W.pickBackupDir()) : null,
         el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")), ai)),
       el("div", { class: "grp" },
         row("정리 기준", null, () => { closeMenu(); const b = document.querySelector('[data-pane="rules"]'); if (b) b.click(); }),
