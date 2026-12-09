@@ -81,7 +81,6 @@ let toastT = 0;
 function toast(msg, ms = 2600) { $$(".toast").forEach(t => t.remove()); const t = h("div", { class: "toast", role: "status" }, msg); pane.append(t); clearTimeout(toastT); toastT = setTimeout(() => t.remove(), ms); }
 function setStatus(text, bad) { const s = $("#status"); s.textContent = text; s.hidden = !bad; }
 function go(paneName, sel) {
-  if (LV.on && !(paneName === "note" && sel === LV.mid) && !confirm("녹음 중입니다. 다른 화면으로 가면 녹음을 끝내고 드라이브에 올립니다. 계속할까요?")) return;
   leaveMeeting(); leaveNote();
   app.classList.toggle("on-note", paneName === "note");
   app.classList.toggle("list-off", paneName === "note" && !listPinned());
@@ -2091,10 +2090,12 @@ function meetingEmpty(m) {
 }
 function leaveMeeting() {
   if (!M.id) return;
-  if (LV.on) stopDictation(true);
+  // 녹음 중인 회의에서 나가도 녹음은 계속한다. 자막은 S.tx 버퍼에 이어 적고 따로 저장한다(2026-12-10)
+  const keepLive = LV.on && M.id === LV.mid;
+  if (keepLive) { clearTimeout(LV.save); S.tx[M.id] = M.tx; LV.savedAway = null; M.txSaved = M.tx; setTimeout(flushLive, 0); }
   const id = M.id, m = S.meetings.find(x => x.id === id);
   stopPen();
-  if (m && m.fresh && meetingEmpty(m) && db) { clearTimeout(M.t); db.doc("meetings/" + id).delete().catch(() => {}); S.meetings = S.meetings.filter(x => x.id !== id); }
+  if (m && m.fresh && !keepLive && meetingEmpty(m) && db) { clearTimeout(M.t); db.doc("meetings/" + id).delete().catch(() => {}); S.meetings = S.meetings.filter(x => x.id !== id); }
   else { flushMeeting(); flushTx(); flushInk(); }
   app.classList.remove("hide-list");
   M.id = null; M.dom = null; M.data = null; M.panel = false; M.txEdit = false; M.tx = ""; M.txSaved = "";
@@ -2311,16 +2312,47 @@ function meetingDigest(withTx = true) {
 const LV = { on: false, stopping: false, mid: null, t0: 0, who: "", partial: "", timer: 0, save: 0, bound: false, denied: false, src: "" };
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60; return (hh ? hh + ":" + pad2(mm) : pad2(mm)) + ":" + pad2(ss); };
 const liveHere = () => LV.on && M.id && LV.mid === M.id;
+function liveAppend(lines) {
+  if (!lines.length) return;
+  if (M.id === LV.mid) {
+    for (const line of lines) M.tx = M.tx.trim() ? M.tx.replace(/\s*$/, "\n") + line : line;
+    clearTimeout(LV.save); LV.save = setTimeout(flushTx, 2500);
+    drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); return;
+  }
+  let t = S.tx[LV.mid] || "";
+  for (const line of lines) t = t.trim() ? t.replace(/\s*$/, "\n") + line : line;
+  S.tx[LV.mid] = t;
+  clearTimeout(LV.save); LV.save = setTimeout(flushLive, 2500);
+}
+// 녹음 중인 회의를 보고 있지 않을 때 그 회의의 자막을 저장
+async function flushLive() {
+  const id = LV.mid; if (!id || !db || !canWrite) return;
+  if (M.id === id) return flushTx();
+  const t = S.tx[id] || ""; if (t === LV.savedAway) return;
+  try {
+    await db.doc("transcripts/" + id).set({ text: t.slice(0, MAX_TX), truncated: t.length > MAX_TX });
+    const patch = { hasTranscript: !!t.trim(), txStatus: t.trim() ? "done" : "none", updatedAt: Date.now(), fresh: false };
+    await db.doc("meetings/" + id).update(patch); LV.savedAway = t;
+    const m = S.meetings.find(x => x.id === id); if (m) Object.assign(m, patch);
+  } catch { toast("녹음 중인 회의의 자막을 저장하지 못했습니다"); }
+}
+// 다른 화면에 있을 때 아래쪽에 '녹음 중 · 돌아가기' 막대
+function livePill() {
+  let el = document.getElementById("livepill");
+  if (!(LV.on && M.id !== LV.mid)) { if (el) el.remove(); return; }
+  if (!el) { el = h("button", { id: "livepill", type: "button", class: "livepill", onclick: () => go("note", LV.mid) }); document.body.append(el); }
+  const lm = S.meetings.find(x => x.id === LV.mid);
+  el.textContent = `● ${LV.paused ? "일시정지" : "녹음 중"} ${clock(Date.now() - LV.t0)} · ${((lm && lm.title) || "회의").slice(0, 24)} — 돌아가기`;
+}
+// 점검용(자동 시험): 화면 이동·상태 읽기
+window.__MN = { go: (...a) => go(...a), get M() { return M; }, get S() { return S; }, get LV() { return LV; } };
 function bindDict() {
   if (LV.bound || !dict) return; LV.bound = true;
   dict.onPartial(({ text }) => { if (!LV.on) return; LV.partial = text || ""; const el = $(".lv-partial"); if (el) el.textContent = LV.partial; });
   dict.onFinal(({ text }) => {
     const t = String(text || "").trim(); LV.partial = ""; const el = $(".lv-partial"); if (el) el.textContent = "";
-    if (!LV.on || !t || M.id !== LV.mid) return;
-    const line = `[${clock(Date.now() - LV.t0)}] ${LV.who || "발언"}: ${t}`;
-    M.tx = M.tx.trim() ? M.tx.replace(/\s*$/, "\n") + line : line;
-    clearTimeout(LV.save); LV.save = setTimeout(flushTx, 2500);
-    drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id));
+    if (!LV.on || !t) return;
+    liveAppend([`[${clock(Date.now() - LV.t0)}] ${LV.who || "발언"}: ${t}`]);
   });
   dict.onState(({ state, reason }) => { if (state === "idle" && LV.on && !LV.stopping) endLive(reason); });
 }
@@ -2341,6 +2373,7 @@ function micState() {
 }
 function toggleDictation() {
   if (LV.on && LV.src === "rec") { toast("녹음 화면에서 자막을 받는 중입니다"); return; }
+  if (LV.on && M.id !== LV.mid) { const lm = S.meetings.find(x => x.id === LV.mid); toast(`‘${(lm && lm.title) || "다른 회의"}’를 녹음 중입니다. 그 회의로 이동합니다`, 3000); go("note", LV.mid); return; }
   if (LV.on) { stopDictation(); return; }
   if (!dict || !canWrite || !M.id) return;
   if (LV.denied) { toast("마이크 사용을 허용하지 않아 받아쓸 수 없습니다. 페이지를 새로 열면 다시 물어봅니다", 4000); return; }
@@ -2353,7 +2386,7 @@ function toggleDictation() {
   M.txEdit = false; M.panel = true;
   if (RS.mid !== M.id) { RS.mid = M.id; RS.text = ""; RS.len = 0; RS.at = 0; RS.st = ""; }
   clearInterval(RS.timer); RS.timer = setInterval(recSumTick, 10000);
-  clearInterval(LV.timer); LV.timer = setInterval(() => { if (LV.paused) return; const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
+  clearInterval(LV.timer); LV.timer = setInterval(() => { livePill(); if (LV.paused) return; const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
   drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); micState();
   Promise.resolve(p).catch((e) => {
     const code = e && e.code;
@@ -2373,6 +2406,8 @@ function endLive(reason, msg) {
   LV.on = false; LV.stopping = false; LV.partial = ""; clearInterval(LV.timer); clearInterval(RS.timer);
   if (RS.on && sample && reason !== "left" && reason !== "error" && M.id === LV.mid) setTimeout(() => recSummarize(), 3000);
   M.tx = M.tx.replace(/\n?— (?:받아쓰기|녹음) \d+시 \d+분 시작 —\s*$/, "");
+  if (LV.mid && M.id !== LV.mid && LV.mid in S.tx) { S.tx[LV.mid] = S.tx[LV.mid].replace(/\n?— (?:받아쓰기|녹음) \d+시 \d+분 시작 —\s*$/, ""); clearTimeout(LV.save); flushLive(); }
+  livePill();
   if (M.id === LV.mid) { clearTimeout(LV.save); flushTx(); drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); micState(); }
   if (reason === "left") return;
   if (LV.src === "rec") { toast(msg || "녹음이 끝났습니다. 자막을 대본 칸에 저장했습니다. 정식 대본이 오면 ‘고치기’로 바꿔 넣으세요", 4500); return; }
@@ -2389,7 +2424,7 @@ function recLiveStart(ms) {
   if (M.tx.trim()) { const d = new Date(); M.tx = M.tx.replace(/\s*$/, "\n") + `— 녹음 ${d.getHours()}시 ${d.getMinutes()}분 시작 —`; }
   if (RS.mid !== M.id) { RS.mid = M.id; RS.text = ""; RS.len = 0; RS.at = 0; RS.st = ""; }
   M.txEdit = false; M.panel = true;
-  clearInterval(LV.timer); LV.timer = setInterval(() => { if (LV.paused) return; const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
+  clearInterval(LV.timer); LV.timer = setInterval(() => { livePill(); if (LV.paused) return; const el = $(".lv-time"); if (el) el.textContent = clock(Date.now() - LV.t0); }, 1000);
   clearInterval(RS.timer); RS.timer = setInterval(recSumTick, 10000);
   drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id)); micState();
   return true;
@@ -2402,14 +2437,8 @@ window.addEventListener("message", (e) => {
     if (LV.src !== "rec") return;
     if (typeof m.partial === "string") { LV.partial = m.partial; const el = $(".lv-partial"); if (el) el.textContent = LV.partial; }
     const ls = Array.isArray(m.lines) ? m.lines : [];
-    if (!ls.length || M.id !== LV.mid) return;
-    for (const l of ls) {
-      const t = String(l && l.text || "").trim().slice(0, 2000); if (!t) continue;
-      const line = `[${clock(+l.ms || 0)}] ${LV.who || "발언"}: ${t}`;
-      M.tx = M.tx.trim() ? M.tx.replace(/\s*$/, "\n") + line : line;
-    }
-    clearTimeout(LV.save); LV.save = setTimeout(flushTx, 2500);
-    drawPanel(); patchMeeting(S.meetings.find(x => x.id === M.id));
+    if (!ls.length) return;
+    liveAppend(ls.map((l) => String(l && l.text || "").trim().slice(0, 2000)).filter(Boolean).map((t, i) => `[${clock(+(ls[i] && ls[i].ms) || 0)}] ${LV.who || "발언"}: ${t}`));
   } else if (m.type === "rec-end") {
     if (LV.on && LV.src === "rec") { clearInterval(RS.timer); endLive("stopped"); if (RS.on) recSummarize(); }
   }
