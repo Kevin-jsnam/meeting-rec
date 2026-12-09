@@ -397,7 +397,7 @@ function recStart(meta, onLost) {
     REC.chunks = []; REC.sid = "r" + Date.now(); REC.t0 = Date.now(); REC.paused = false; REC.pausedMs = 0;
     REC.meta = { id: REC.sid, title: meta.title, d: meta.date, tm: meta.time || hm(), mid: meta.mid || "", mime: REC.mime, ext: REC.ext, started: REC.t0, dur: 0, done: false };
     bk.sess(REC.meta);
-    REC.parts = []; REC.recStream = recStream; REC.lastAt = Date.now(); REC.fixes = 0; REC.noteAt = 0;
+    REC.parts = []; REC.recStream = recStream; REC.lastAt = Date.now(); REC.fixes = 0; REC.noteAt = 0; REC.rawOnly = false; REC.firstFix = false; REC.lastCt = undefined;
     REC.diag = { ua: navigator.userAgent.slice(0, 160), mime: REC.mime, boost: REC.boost, ios: isIOS, ac: REC.ac ? REC.ac.state : "none", n: 0, bytes: 0, ev: [] };
     REC.rec.ondataavailable = onRecData; hookRec(REC.rec);
     const lost = () => { UI.note("마이크 연결이 끊겨 녹음을 멈췄습니다. 여기까지 저장합니다.", 6000); onLost && onLost(); };
@@ -485,7 +485,9 @@ function recRestart(why) {
     if (REC.chunks.length) REC.parts.push({ chunks: REC.chunks, mime: REC.mime });
     REC.chunks = [];
     if (REC.st !== "rec") { REC.restarting = false; return; }
-    const useBoost = REC.boost && REC.ac && REC.ac.state === "running" && REC.fixes < 2;
+    // 데이터가 안 온 경우는 음량 키우는 오디오 처리(AudioContext)가 멈춘 것으로 보고 마이크 원본으로 바로 녹음한다
+    const useBoost = REC.boost && REC.ac && REC.ac.state === "running" && REC.fixes < 2 && !REC.rawOnly && !/^no data|^ac stalled|^no first/.test(why);
+    if (!useBoost) REC.rawOnly = true;
     const st = useBoost ? REC.recStream : REC.stream;
     try { REC.rec = new MediaRecorder(st, REC.mime0 ? { mimeType: REC.mime0, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 }); }
     catch { try { REC.rec = new MediaRecorder(st); } catch { REC.restarting = false; recEv("restart fail"); recWarn("녹음이 멈췄습니다. 녹음을 끝내고 다시 시작해 주세요", 15000); return; } }
@@ -502,6 +504,14 @@ function recWatch() {
   if (REC.paused || REC.restarting) { REC.lastAt = Date.now(); return; }
   const r = REC.rec, gap = Date.now() - (REC.lastAt || 0);
   if (!r || r.state === "inactive") { recRestart("inactive"); return; }
+  // 오디오 처리 시계가 안 가면(멈춤) 바로 원본 마이크로
+  if (REC.ac && REC.boost && !REC.rawOnly) {
+    const ct = REC.ac.currentTime;
+    if (REC.lastCt !== undefined && ct === REC.lastCt && REC.ac.state === "running") { REC.lastCt = undefined; recRestart("ac stalled"); return; }
+    REC.lastCt = ct;
+  }
+  // 시작하고 10초가 지나도 데이터가 하나도 없으면 바로 다시
+  if (REC.diag && REC.diag.n === 0 && recElapsed() > 10000 && !REC.firstFix) { REC.firstFix = true; recRestart("no first data"); return; }
   if (gap > 12000) {
     if (REC.ac && REC.ac.state === "suspended") { recEv("ac suspended → resume"); try { REC.ac.resume(); } catch {} }
     try { r.requestData(); } catch {}
