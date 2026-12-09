@@ -426,6 +426,8 @@ function recStart(meta, onLost) {
     try { if (REC.ac) { const src = REC.ac.createMediaStreamSource(stream); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 512; src.connect(REC.an); } } catch { REC.an = null; }
     REC.rec.start(4000); REC.st = "rec"; wake(); UI.rec(); meterLoop();
     clearInterval(REC.wd); REC.wd = setInterval(recWatch, 5000);
+    REC.bchunks = []; REC.bk2 = null;
+    if (!isIOS) { try { const bm = aiMime(); REC.bk2 = new MediaRecorder(stream, bm ? { mimeType: bm, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 }); REC.bk2.ondataavailable = (e) => { if (e.data && e.data.size) REC.bchunks.push(e.data); }; REC.bk2.start(5000); } catch { REC.bk2 = null; recEv("backup fail"); } }
     REC.aiSrc = recStream; REC.ai = { segs: [], cur: null }; W.lastSegs = null; W.lastSegsMid = "";
     if (!isIOS) { aiSegStart(); clearInterval(REC.aiT); REC.aiT = setInterval(() => { if (REC.st === "rec" && !REC.paused && REC.ai && REC.ai.cur && recElapsed() - REC.ai.cur.off >= AI_SEG_MS) { aiSegStop(); aiSegStart(); } }, 10000); }
     return true;
@@ -443,7 +445,9 @@ function recStop() {
     const segsP = aiSegStop().then(() => (REC.ai ? REC.ai.segs.slice() : []));
     const segMid = (REC.meta && REC.meta.mid) || "";
     W.lastSegsP = segsP.then((sg) => { W.lastSegs = sg.length ? sg : null; W.lastSegsMid = segMid; return W.lastSegs; });
-    REC.rec.onstop = () => {
+    const bkDone = new Promise((ok) => { const b = REC.bk2; if (!b || b.state === "inactive") return ok(); b.onstop = ok; try { b.stop(); } catch { ok(); } setTimeout(ok, 3000); });
+    REC.rec.onstop = async () => {
+      await bkDone;
       try { REC.stream.getTracks().forEach((t) => t.stop()); } catch {}
       try { REC.ac && REC.ac.close(); } catch {} REC.ac = null;
       try { REC.lock && REC.lock.release(); } catch {} REC.lock = null;
@@ -452,8 +456,13 @@ function recStop() {
       const parts = [...(REC.parts || []), ...(REC.chunks.length ? [{ chunks: REC.chunks, mime: REC.mime }] : [])];
       const blobs = parts.map((p) => new Blob(p.chunks, { type: p.mime.split(";")[0] })).filter((b) => b.size > 0);
       const main = blobs.slice().sort((a, b) => b.size - a.size)[0];
-      const blob = main || new Blob([], { type: REC.mime.split(";")[0] });
+      let blob = main || new Blob([], { type: REC.mime.split(";")[0] });
       s.extra = blobs.filter((b) => b !== main);
+      const bb = (REC.bchunks || []).length ? new Blob(REC.bchunks, { type: ((REC.bk2 && REC.bk2.mimeType) || "audio/webm").split(";")[0] }) : null;
+      const durS = Math.max(1, recElapsed() / 1000), mainTot = blobs.reduce((a, b) => a + b.size, 0);
+      // 본 녹음(64kbps)이 기대 크기의 30%도 안 되고 예비 녹음(32kbps)이 더 길면 예비 녹음을 쓴다
+      if (bb && bb.size > 2000 && mainTot < durS * 8000 * 0.3 && bb.size / 4000 > mainTot / 8000) { recEv("use backup " + bb.size + " main " + mainTot); blob = bb; s.ext = "webm"; s.extra = []; REC.diag.backup = bb.size; }
+      REC.bchunks = []; REC.bk2 = null;
       try { REC.diag.parts = parts.length; REC.diag.sizes = blobs.map((b) => b.size); if (s.mid && live("meetings/" + s.mid)) DB.doc("meetings/" + s.mid).update({ recDiag: { ...REC.diag, at: Date.now() } }).catch(() => {}); } catch {}
       REC.st = "idle"; REC.rec = null; REC.stream = null; REC.chunks = []; REC.parts = []; UI.rec();
       W.lastBlob = blob; W.lastBlobMid = s.mid || "";

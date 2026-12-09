@@ -2589,8 +2589,15 @@ async function autoProcess(mid) {
   if (M.id !== mid || N.id !== mid) return false;
   const ty = (M.data && M.data.mtype) || "일반 회의";
   toast(`‘${ty}’ 틀로 회의록을 정리합니다`, 3000);
+  const capOnly = !formalTx(M.tx);
   await runOrganize((TYPE_RULES[ty] || {}).style);
   const m = S.meetings.find(x => x.id === mid);
+  // 녹음은 있었는데 정식 대본을 못 만들고 자막·메모로만 정리한 경우 표시를 남긴다(노션 동기화 때 맨 위 경고로 붙음)
+  if (m && m.aiDone && db) {
+    const note = capOnly && m.audioId ? "녹음 파일로 대본을 만들지 못해(녹음 실패 또는 AI 오류) 실시간 자막·메모만으로 정리했습니다. 대화의 일부만 반영됐을 수 있습니다." : "";
+    if ((m.srcNote || "") !== note) { try { await db.doc("meetings/" + mid).update({ srcNote: note }); m.srcNote = note; } catch {} }
+    if (note) toast("녹음으로 대본을 만들지 못해 자막·메모만으로 정리했습니다. 회의록에 그 표시를 남겼습니다", 8000);
+  }
   return !!(m && m.aiDone);
 }
 async function waitOpen(mid) {
@@ -2636,8 +2643,10 @@ function maybeAutoOrg(m) {
    - 실패한 회의는 20분 뒤, 크레딧 부족으로 멈춘 것은 30분 뒤 다시 시도한다 */
 const AO = { last: Date.now(), tokAt: 0 };
 ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => document.addEventListener(ev, () => { AO.last = Date.now(); }, { capture: true, passive: true }));
-document.addEventListener("click", () => {
-  if (LV.on || Q.running || !(window.MNW && MNW.aiReady && MNW.aiReady()) || MNW.aiTokOk()) return;
+document.addEventListener("click", (ev) => {
+  // 녹음 버튼·녹음 중 클릭에서는 로그인 창을 절대 열지 않는다(12/7~9 녹음 0바이트 의심 원인)
+  if (ev && ev.target && ev.target.closest && ev.target.closest(".recbtn, .mic, [data-rec]")) return;
+  if ((window.MNW && MNW.recState && MNW.recState() !== "idle") || LV.on || Q.running || !(window.MNW && MNW.aiReady && MNW.aiReady()) || MNW.aiTokOk()) return;
   if (Date.now() - AO.tokAt < 10 * 60000 || !pendingOrg().length) return;
   AO.tokAt = Date.now(); MNW.aiConnect().then(ok => { if (ok) setTimeout(autoTick, 1500); });
 }, true);
