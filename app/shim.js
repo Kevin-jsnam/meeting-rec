@@ -294,9 +294,10 @@ const TIERS = {
   org: { key: "mnw.m.org", def: "gemini-3.8-flash", latest: "gemini-flash-latest", think: 2048 },
   quick: { key: "mnw.m.quick2", def: "gemini-3.1-flash-lite", latest: "gemini-flash-latest", think: 0 },
   pro: { key: "mnw.m.pro", def: PRO_MODEL, latest: "gemini-pro-latest", think: null },
+  protx: { key: "mnw.m.pro", def: PRO_MODEL, latest: "gemini-pro-latest", think: 1024 },
 };
 const aiHigh = () => LS.get("mnw.aihigh") === "1";
-const tierOf = (t) => { t = t === true ? "tx" : (t || "quick"); return (t === "tx" || t === "org") && aiHigh() ? "pro" : t; };
+const tierOf = (t) => { t = t === true ? "tx" : (t || "quick"); if (t === "protx") return t; return (t === "tx" || t === "org") && aiHigh() ? "pro" : t; };
 const gemModelOf = (t) => { const T = TIERS[tierOf(t)]; return LS.get(T.key) || T.def; };
 const gemModel = () => gemModelOf("quick");
 async function gemPost(body, signal, GA, tier) {
@@ -843,7 +844,7 @@ async function transcribeOne(blob, mime, body, opt, GA, prog) {
   if (!text && tier !== "pro") {
     // Flash가 빈 대본(SAFETY 등)을 주면 Pro로 한 번 더
     prog("다른 모델로 다시 받아 적는 중…");
-    const body2 = body(part0); ({ r, j } = await gemPost(body2, opt.signal, GA, "pro"));
+    const body2 = body(part0); ({ r, j } = await gemPost(body2, opt.signal, GA, "protx"));
     c = (r.ok && j.candidates && j.candidates[0]) || {}; text = txt(c);
   }
   if (!text) throw new Error("AI가 대본을 돌려주지 않았습니다" + (c.finishReason ? " (" + c.finishReason + ")" : ""));
