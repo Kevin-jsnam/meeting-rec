@@ -1572,7 +1572,7 @@ function organizePrompt(m, text, style, extra, hasImg, meet) {
 ${rulesText()}
 
 이번 정리 방향: ${style.label}
-- ${style.rule}${meet && TYPE_RULES[M.data.mtype] ? `
+- ${style.rule}${style.k === "report" && (text || "").length > 15000 ? "\n- 이번 원문은 긴 회의다. sections는 정확히 6개, 각 section의 points는 정확히 7개로 쓴다. points는 한 줄에 사실·숫자·근거·발언자를 함께 담아 구체적으로 쓴다." : style.k === "report" && (text || "").length > 7000 ? "\n- sections는 정확히 5개, 각 section의 points는 정확히 5개로 쓴다." : ""}${meet && TYPE_RULES[M.data.mtype] ? `
 
 회의 종류별 정리 방식 (${M.data.mtype})
 - ${TYPE_RULES[M.data.mtype].rule}` : ""}
