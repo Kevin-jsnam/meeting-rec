@@ -303,6 +303,8 @@ async function gemPost(body, signal, GA, tier) {
   const T = TIERS[tierOf(tier)], KEY = T.key, LATEST = T.latest;
   const cur = () => LS.get(KEY) || T.def;
   let badTried = false;
+  // 회의 녹음이 안전 필터에 잘못 걸려 빈 응답(finishReason SAFETY)이 오는 일을 막는다
+  if (!body.safetySettings) body.safetySettings = ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT"].map((c) => ({ category: "HARM_CATEGORY_" + c, threshold: "OFF" }));
   if (body.generationConfig) { if (T.think == null) delete body.generationConfig.thinkingConfig; else body.generationConfig.thinkingConfig = { thinkingBudget: T.think }; }
   for (let i = 0; i < 4; i++) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cur()}:generateContent`, {
@@ -818,10 +820,11 @@ async function transcribeSegs(segs, opt, GA, prog) {
   return { text: out.join("\n"), truncated: trunc };
 }
 async function transcribeOne(blob, mime, body, opt, GA, prog) {
-  let r = null, j = {};
+  let r = null, j = {}, part0 = null;
+  const tier = tierOf("tx");
   if (blob.size <= 70e6) {
     prog("녹음 보내는 중…");
-    const part = { inlineData: { mimeType: mime, data: await b64(blob) } };
+    const part = part0 = { inlineData: { mimeType: mime, data: await b64(blob) } };
     prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
     try { ({ r, j } = await gemPost(body(part), opt.signal, GA, "tx")); } catch (e) { if (e && e.name === "AbortError") throw e; r = null; }
     const em = (r && j.error && j.error.message) || "";
@@ -830,12 +833,20 @@ async function transcribeOne(blob, mime, body, opt, GA, prog) {
   if (!r) {
     const f = await gemUpload(blob, mime, prog);
     prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-    ({ r, j } = await gemPost(body({ fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }), opt.signal, GA, "tx"));
+    part0 = { fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } };
+    ({ r, j } = await gemPost(body(part0), opt.signal, GA, "tx"));
   }
   if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); throw Object.assign(new Error(r.status === 429 ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "대본을 만들지 못했습니다: " + m.slice(0, 160)), { code: r.status === 429 ? "rate_limited" : "error" }); }
-  const c = (j.candidates && j.candidates[0]) || {};
-  const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("").replace(/^```\w*\s*|```\s*$/g, "").trim();
-  if (!text) throw new Error("AI가 대본을 돌려주지 않았습니다");
+  let c = (j.candidates && j.candidates[0]) || {};
+  const txt = (c) => ((c.content && c.content.parts) || []).map((p) => p.text || "").join("").replace(/^```\w*\s*|```\s*$/g, "").trim();
+  let text = txt(c);
+  if (!text && tier !== "pro") {
+    // Flash가 빈 대본(SAFETY 등)을 주면 Pro로 한 번 더
+    prog("다른 모델로 다시 받아 적는 중…");
+    const body2 = body(part0); ({ r, j } = await gemPost(body2, opt.signal, GA, "pro"));
+    c = (r.ok && j.candidates && j.candidates[0]) || {}; text = txt(c);
+  }
+  if (!text) throw new Error("AI가 대본을 돌려주지 않았습니다" + (c.finishReason ? " (" + c.finishReason + ")" : ""));
   return { text, truncated: c.finishReason === "MAX_TOKENS" };
 };
 function saveFile(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
