@@ -1030,7 +1030,7 @@ const UI = (() => {
         row("드라이브와 맞추기", t, () => SYNC.run(true), "sync"),
         row("녹음 저장 폴더", rf ? rf.name : "첫 녹음 때 고름", () => W.pickRecFolder()),
         window.showDirectoryPicker ? row("녹음 PC 백업 폴더", LS.get("mnw.bkdir") || "지정 안 함 — 눌러서 지정", () => W.pickBackupDir()) : null,
-        aiOn() ? el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 고품질 (Pro)", el("small", { class: "sub" }, "끄면 절약 모드: 대본 Flash-Lite·정리 Flash (비용 약 1/10). 켜면 대본·정리를 Pro로 합니다.")), (() => { const c = el("input", { type: "checkbox", onchange: (e) => { LS.set("mnw.aihigh", e.target.checked ? "1" : null); note(e.target.checked ? "고품질(Pro)로 정리합니다" : "절약 모드로 정리합니다", 3000); } }); c.checked = aiHigh(); return c; })()) : null,
+        aiOn() ? el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 고품질 (Pro)", el("small", { class: "sub" }, "끄면 절약 모드: 대본 Flash-Lite·정리 Flash (Pro보다 훨씬 저렴). 켜면 대본·정리를 Pro로 합니다.")), (() => { const c = el("input", { type: "checkbox", onchange: (e) => { LS.set("mnw.aihigh", e.target.checked ? "1" : null); note(e.target.checked ? "고품질(Pro)로 정리합니다" : "절약 모드로 정리합니다", 3000); } }); c.checked = aiHigh(); return c; })()) : null,
         el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")), ai)),
       el("div", { class: "grp" },
         row("정리 기준", null, () => { closeMenu(); const b = document.querySelector('[data-pane="rules"]'); if (b) b.click(); }),
