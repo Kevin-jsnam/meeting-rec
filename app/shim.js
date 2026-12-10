@@ -286,13 +286,13 @@ async function genAuth() {
   return { Authorization: "Bearer " + AUTH.tok, "x-goog-user-project": GEN_PROJECT };
 }
 // 모델이 단종되면 Google이 알려 주는 새 모델 이름으로 바꿔 다시 부른다. 생각(thinking) 설정을 거절하면 빼고 다시 부른다.
-// 비용 절약(기본): 대본 = Flash-Lite, 정리 = Flash, 실시간 요약 = Flash-Lite. '고품질'을 켜면 대본·정리를 Pro로.
+// 비용 절약(기본): 대본·정리 = Flash, 실시간 요약 = 3.1 Flash-Lite. (12/10 시험: 3.1 Flash-Lite 대본은 빈 줄만 나와 못 씀, 3.5 Flash-Lite는 요청 거절) '고품질'을 켜면 대본·정리를 Pro로.
 // 단종되면 Google이 알려 주는 새 이름 → *-latest 순으로 바꾼다(모델마다 따로 기억).
 const PRO_MODEL = "gemini-3.1-pro-preview";
 const TIERS = {
-  tx: { key: "mnw.m.tx", def: "gemini-3.5-flash-lite", latest: "gemini-flash-lite-latest", think: 0 },
+  tx: { key: "mnw.m.tx2", def: "gemini-3.8-flash", latest: "gemini-flash-latest", think: 0 },
   org: { key: "mnw.m.org", def: "gemini-3.8-flash", latest: "gemini-flash-latest", think: 2048 },
-  quick: { key: "mnw.m.quick", def: "gemini-3.5-flash-lite", latest: "gemini-flash-lite-latest", think: 0 },
+  quick: { key: "mnw.m.quick2", def: "gemini-3.1-flash-lite", latest: "gemini-flash-latest", think: 0 },
   pro: { key: "mnw.m.pro", def: PRO_MODEL, latest: "gemini-pro-latest", think: null },
 };
 const aiHigh = () => LS.get("mnw.aihigh") === "1";
@@ -302,6 +302,7 @@ const gemModel = () => gemModelOf("quick");
 async function gemPost(body, signal, GA, tier) {
   const T = TIERS[tierOf(tier)], KEY = T.key, LATEST = T.latest;
   const cur = () => LS.get(KEY) || T.def;
+  let badTried = false;
   if (body.generationConfig) { if (T.think == null) delete body.generationConfig.thinkingConfig; else body.generationConfig.thinkingConfig = { thinkingBudget: T.think }; }
   for (let i = 0; i < 4; i++) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cur()}:generateContent`, {
@@ -313,7 +314,8 @@ async function gemPost(body, signal, GA, tier) {
     const nm = m.match(/use (?:models\/)?(gemini-[\w.\-]*\w)/i);
     if (nm && nm[1] !== cur() && /no longer available|deprecated|not found|retired/i.test(m)) { LS.set(KEY, nm[1]); continue; }
     if (/not found|no longer available|not supported/i.test(m) && cur() !== LATEST) { LS.set(KEY, LATEST); continue; }
-    if (/thinking/i.test(m) && body.generationConfig && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; continue; }
+    if ((/thinking/i.test(m) || (r.status === 400 && /invalid argument/i.test(m))) && body.generationConfig && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; continue; }
+    if (r.status === 400 && /invalid argument/i.test(m) && !badTried && cur() !== LATEST && !/inlineData|too large|size/i.test(m)) { badTried = true; LS.set(KEY, LATEST); continue; }
     return { r, j };
   }
   return { r: { ok: false, status: 500 }, j: { error: { message: "AI 모델을 찾지 못했습니다" } } };
@@ -1030,7 +1032,7 @@ const UI = (() => {
         row("드라이브와 맞추기", t, () => SYNC.run(true), "sync"),
         row("녹음 저장 폴더", rf ? rf.name : "첫 녹음 때 고름", () => W.pickRecFolder()),
         window.showDirectoryPicker ? row("녹음 PC 백업 폴더", LS.get("mnw.bkdir") || "지정 안 함 — 눌러서 지정", () => W.pickBackupDir()) : null,
-        aiOn() ? el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 고품질 (Pro)", el("small", { class: "sub" }, "끄면 절약 모드: 대본 Flash-Lite·정리 Flash (Pro보다 훨씬 저렴). 켜면 대본·정리를 Pro로 합니다.")), (() => { const c = el("input", { type: "checkbox", onchange: (e) => { LS.set("mnw.aihigh", e.target.checked ? "1" : null); note(e.target.checked ? "고품질(Pro)로 정리합니다" : "절약 모드로 정리합니다", 3000); } }); c.checked = aiHigh(); return c; })()) : null,
+        aiOn() ? el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 고품질 (Pro)", el("small", { class: "sub" }, "끄면 절약 모드: 대본·정리 Flash (Pro보다 저렴). 켜면 대본·정리를 Pro로 합니다.")), (() => { const c = el("input", { type: "checkbox", onchange: (e) => { LS.set("mnw.aihigh", e.target.checked ? "1" : null); note(e.target.checked ? "고품질(Pro)로 정리합니다" : "절약 모드로 정리합니다", 3000); } }); c.checked = aiHigh(); return c; })()) : null,
         el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")), ai)),
       el("div", { class: "grp" },
         row("정리 기준", null, () => { closeMenu(); const b = document.querySelector('[data-pane="rules"]'); if (b) b.click(); }),
