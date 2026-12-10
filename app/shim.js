@@ -286,14 +286,23 @@ async function genAuth() {
   return { Authorization: "Bearer " + AUTH.tok, "x-goog-user-project": GEN_PROJECT };
 }
 // 모델이 단종되면 Google이 알려 주는 새 모델 이름으로 바꿔 다시 부른다. 생각(thinking) 설정을 거절하면 빼고 다시 부른다.
-// 정식 대본·정리는 Pro, 실시간 요약은 Flash. 단종되면 Google 안내 이름 → *-latest 순으로 바꾼다
-const PRO_MODEL = "gemini-3.5-pro";
-const gemModelOf = (pro) => pro ? (LS.get("mnw.modelPro") || PRO_MODEL) : (LS.get("mnw.model") || CFG.model);
-const gemModel = () => gemModelOf(false);
-async function gemPost(body, signal, GA, pro) {
-  const KEY = pro ? "mnw.modelPro" : "mnw.model", LATEST = pro ? "gemini-pro-latest" : "gemini-flash-latest";
-  const cur = () => gemModelOf(pro);
-  if (pro && body.generationConfig) delete body.generationConfig.thinkingConfig;
+// 비용 절약(기본): 대본 = Flash-Lite, 정리 = Flash, 실시간 요약 = Flash-Lite. '고품질'을 켜면 대본·정리를 Pro로.
+// 단종되면 Google이 알려 주는 새 이름 → *-latest 순으로 바꾼다(모델마다 따로 기억).
+const PRO_MODEL = "gemini-3.1-pro-preview";
+const TIERS = {
+  tx: { key: "mnw.m.tx", def: "gemini-3.5-flash-lite", latest: "gemini-flash-lite-latest", think: 0 },
+  org: { key: "mnw.m.org", def: "gemini-3.8-flash", latest: "gemini-flash-latest", think: 2048 },
+  quick: { key: "mnw.m.quick", def: "gemini-3.5-flash-lite", latest: "gemini-flash-lite-latest", think: 0 },
+  pro: { key: "mnw.m.pro", def: PRO_MODEL, latest: "gemini-pro-latest", think: null },
+};
+const aiHigh = () => LS.get("mnw.aihigh") === "1";
+const tierOf = (t) => { t = t === true ? "tx" : (t || "quick"); return (t === "tx" || t === "org") && aiHigh() ? "pro" : t; };
+const gemModelOf = (t) => { const T = TIERS[tierOf(t)]; return LS.get(T.key) || T.def; };
+const gemModel = () => gemModelOf("quick");
+async function gemPost(body, signal, GA, tier) {
+  const T = TIERS[tierOf(tier)], KEY = T.key, LATEST = T.latest;
+  const cur = () => LS.get(KEY) || T.def;
+  if (body.generationConfig) { if (T.think == null) delete body.generationConfig.thinkingConfig; else body.generationConfig.thinkingConfig = { thinkingBudget: T.think }; }
   for (let i = 0; i < 4; i++) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cur()}:generateContent`, {
       method: "POST", signal, headers: { "Content-Type": "application/json", ...GA }, body: JSON.stringify(body),
@@ -315,12 +324,12 @@ async function gem(input, opts = {}, json = false) {
   const contents = typeof input === "string" ? [{ role: "user", parts: [{ text: input }] }]
     : (input || []).map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
   if (opts.images && opts.images.length) { const last = contents[contents.length - 1]; for (const im of opts.images.slice(0, 8)) { try { last.parts.push({ inlineData: { mimeType: im.type || "image/png", data: await b64(im) } }); } catch {} } }
-  const pro = opts.modelTier === "complex";
+  const tier = opts.modelTier === "complex" ? "org" : "quick", pro = tier === "org";
   const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: pro ? 32768 : 8192, thinkingConfig: { thinkingBudget: 0 } };
   if (json) gc.responseMimeType = "application/json";
   let r, j;
   try {
-    ({ r, j } = await gemPost({ contents, generationConfig: gc }, opts.signal, GA, pro));
+    ({ r, j } = await gemPost({ contents, generationConfig: gc }, opts.signal, GA, tier));
   } catch (e) { if (e && e.name === "AbortError") throw Object.assign(new Error("취소"), { code: "aborted" }); throw Object.assign(new Error("인터넷 연결을 확인해 주세요"), { code: "network" }); }
   if (!r.ok) {
     const m = (j.error && j.error.message) || ("HTTP " + r.status);
@@ -331,7 +340,7 @@ async function gem(input, opts = {}, json = false) {
   }
   const c = (j.candidates && j.candidates[0]) || {};
   const text = ((c.content && c.content.parts) || []).map((p) => p.text || "").join("");
-  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: gemModelOf(pro) };
+  const out = { text, truncated: c.finishReason === "MAX_TOKENS", modelApplied: gemModelOf(tier) };
   try { opts.onText && opts.onText({ text, delta: text }); } catch {}
   return out;
 }
@@ -812,14 +821,14 @@ async function transcribeOne(blob, mime, body, opt, GA, prog) {
     prog("녹음 보내는 중…");
     const part = { inlineData: { mimeType: mime, data: await b64(blob) } };
     prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-    try { ({ r, j } = await gemPost(body(part), opt.signal, GA, true)); } catch (e) { if (e && e.name === "AbortError") throw e; r = null; }
+    try { ({ r, j } = await gemPost(body(part), opt.signal, GA, "tx")); } catch (e) { if (e && e.name === "AbortError") throw e; r = null; }
     const em = (r && j.error && j.error.message) || "";
     if (r && !r.ok && (r.status === 413 || /too large|exceed|payload|request size/i.test(em))) r = null;
   }
   if (!r) {
     const f = await gemUpload(blob, mime, prog);
     prog("화자를 나누어 받아 적는 중… (회의 길이에 따라 몇 분 걸립니다)");
-    ({ r, j } = await gemPost(body({ fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }), opt.signal, GA, true));
+    ({ r, j } = await gemPost(body({ fileData: { mimeType: f.mimeType || mime, fileUri: f.uri } }), opt.signal, GA, "tx"));
   }
   if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); throw Object.assign(new Error(r.status === 429 ? "AI 사용량이 잠시 찼습니다. 1분 뒤 다시 해 주세요" : "대본을 만들지 못했습니다: " + m.slice(0, 160)), { code: r.status === 429 ? "rate_limited" : "error" }); }
   const c = (j.candidates && j.candidates[0]) || {};
@@ -1021,6 +1030,7 @@ const UI = (() => {
         row("드라이브와 맞추기", t, () => SYNC.run(true), "sync"),
         row("녹음 저장 폴더", rf ? rf.name : "첫 녹음 때 고름", () => W.pickRecFolder()),
         window.showDirectoryPicker ? row("녹음 PC 백업 폴더", LS.get("mnw.bkdir") || "지정 안 함 — 눌러서 지정", () => W.pickBackupDir()) : null,
+        aiOn() ? el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 고품질 (Pro)", el("small", { class: "sub" }, "끄면 절약 모드: 대본 Flash-Lite·정리 Flash (비용 약 1/10). 켜면 대본·정리를 Pro로 합니다.")), (() => { const c = el("input", { type: "checkbox", onchange: (e) => { LS.set("mnw.aihigh", e.target.checked ? "1" : null); note(e.target.checked ? "고품질(Pro)로 정리합니다" : "절약 모드로 정리합니다", 3000); } }); c.checked = aiHigh(); return c; })()) : null,
         el("label", { class: "it sw" }, el("span", { class: "lb" }, "AI 정리·요약 (Gemini)", el("small", { class: "sub" }, "회사 결제 연결 후 켜세요. 무료 등급은 구글이 내용을 학습에 쓸 수 있습니다.")), ai)),
       el("div", { class: "grp" },
         row("정리 기준", null, () => { closeMenu(); const b = document.querySelector('[data-pane="rules"]'); if (b) b.click(); }),

@@ -2445,7 +2445,7 @@ window.addEventListener("message", (e) => {
 });
 function recSumTick() {
   if (!RS.on || !LV.on || M.id !== LV.mid) return;
-  if (M.tx.length - RS.len >= 150 && Date.now() - RS.at > 55000) recSummarize();
+  if (M.tx.length - RS.len >= 300 && Date.now() - RS.at > 180000) recSummarize();
 }
 async function recSummarize() {
   if (!sample || RS.busy || !M.id) return;
