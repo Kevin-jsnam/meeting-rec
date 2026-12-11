@@ -1755,7 +1755,7 @@ function interviewView(v, table) {
   if (v.strengths.length || v.concerns.length) box.append(h("div", { class: "iv-two" },
     h("div", { class: "iv-col ok" }, h("h4", {}, "강점"), h("ul", {}, ...v.strengths.map(x => h("li", {}, rich(x))))),
     h("div", { class: "iv-col bad" }, h("h4", {}, "우려 · 리스크"), h("ul", {}, ...v.concerns.map(x => h("li", {}, rich(x)))))));
-  if (v.followups.length) box.append(h("h4", {}, "다음 전형 · 레퍼런스 체크 질문"), h("ol", { class: "iv-q" }, ...v.followups.map(x => h("li", {}, rich(x)))));
+  if (v.followups.length) box.append(h("h4", {}, "다음 전형에서 확인할 질문"), h("ol", { class: "iv-q" }, ...v.followups.map(x => h("li", {}, rich(x)))));
   if (v.overall) box.append(h("div", { class: "iv-overall" }, h("b", {}, "판단 근거 종합 "), rich(v.overall)));
   const f = v.form;
   if (f) {
@@ -2222,14 +2222,14 @@ function interviewPrompt() {
 ${CONSTANT_WAYS.map((w, i) => `  ${i + 1}. ${w[0]}: ${w[1]}`).join("\n")}
 - 회사 인재상: ${CONSTANT_PERSONA}
 - sections는 '후보자 개요 → 직무 역량(JD) → 회사 핏 → 강점 → 우려 → 다음 전형 확인 사항' 흐름으로 4~6개.
-- decisions는 면접 자리에서 실제로 정한 것(다음 전형 일정 등)만. actions는 레퍼런스 체크·처우 협의·결과 통보 같은 후속 조치.
+- decisions는 면접 자리에서 실제로 정한 것(다음 전형 일정 등)만. actions는 면접 자리에서 실제로 말한 후속 조치만(예: 결과 통보 일정). 과제 부여·레퍼런스 체크·2차 전형 같은 전형 단계는 대본에 나온 경우에만 쓴다. 대본에 없으면 summary 결론·향후 과제·공유용 요약·종합 판단에도 '과제 검증/평판 조회 후 결정' 같은 문장을 넣지 않는다.
 - 출력 JSON에 아래 "interview" 필드를 반드시 추가한다:
 "interview":{"candidate":"후보자 이름 또는 미정","role":"지원 포지션 또는 미정",
 "jd":[{"req":"JD 요건 한 줄","fit":"충족|부분|미흡|미확인","resume":"이력서 근거 한 줄 또는 빈 문자열","answer":"면접 답변 근거 한 줄 또는 빈 문자열"}],
 "values":[{"no":1,"score":0,"evidence":"그 점수의 근거가 된 답변·사례 한 줄 또는 빈 문자열"}],
 "consistency":[{"topic":"대조 항목","resume":"이력서 내용","answer":"면접 답변","match":"일치|불일치|확인 필요"}],
 "strengths":["강점 한 줄 (근거 포함)"],"concerns":["우려·리스크 한 줄 (근거 포함)"],
-"followups":["다음 전형·레퍼런스 체크에서 물어볼 질문"],
+"followups":["다음 전형에서 확인할 질문"],
 "overall":"판단 근거 종합 2~3줄. 합격·불합격을 단정하지 않음"}
 - 회사 공식 면접 평가표 초안도 같이 채운다. interview 안에 아래 "form" 필드를 넣는다. 추상적 표현("좋아 보인다") 없이 대본·이력서의 구체적 사례로 근거를 적고, 근거가 없으면 '미확인'으로 둔다. 추천 의견은 면접관이 고칠 초안이다.
 "form":{"stage":"1차|2차|과제|최종|미정","change6m":{"result":"입사 6개월 뒤 결과 측면 변화(성과 지표·산출물·수치)","way":"일하는 방식·판단 기준 변화","team":"팀·조직에 미치는 영향"},
