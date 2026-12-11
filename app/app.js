@@ -1596,6 +1596,21 @@ quad 기준: q1 긴급·임팩트 큼(지금), q2 덜 긴급·임팩트 큼(계�
 원문
 ${text || "(글 없음. 첨부 필기만 있음)"}`;
 }
+function normIvForm(f) {
+  const o = (x) => (x && typeof x === "object") ? x : {}, pick = (x, ok, d) => ok.includes(x) ? x : d;
+  const cr = arr(f.criteria), rf = arr(f.redFlags), c6 = o(f.change6m);
+  const at = (xs, i) => xs.find(x => Math.round(+o(x).no) === i + 1) || (xs[i] && !o(xs[i]).no ? xs[i] : {});
+  return {
+    stage: pick(f.stage, ["1차", "2차", "과제", "최종"], "미정"),
+    change6m: { result: str(c6.result), way: str(c6.way), team: str(c6.team) },
+    criteria: COMPANY_CRITERIA.map((name, i) => { const x = o(at(cr, i)); return { no: i + 1, name, verdict: pick(x.verdict, ["YES", "PARTIAL", "NO"], "미확인"), evidence: str(x.evidence) }; }),
+    skills: arr(f.skills).map(x => ({ name: str(o(x).name), level: pick(o(x).level, ["상", "중", "하"], "미확인"), evidence: str(o(x).evidence) })).filter(x => x.name).slice(0, 5),
+    readyNow: str(f.readyNow), develop: str(f.develop),
+    redFlags: RED_FLAGS.map((name, i) => { const x = o(at(rf, i)); return { no: i + 1, name, hit: x.hit === true || x.hit === "true", evidence: str(x.evidence) }; }),
+    growth: pick(f.growth, ["상", "중", "하"], "미확인"), fitType: pick(f.fitType, ["즉시 전력감", "육성형", "미스핏"], "미확인"), watch: str(f.watch),
+    recommend: pick(f.recommend, ["채용 강력 추천", "조건부 추천", "채용 보류", "채용 비추천"], "판단 보류"), reason: str(f.reason),
+  };
+}
 function normInterview(v) {
   const o = (x) => (x && typeof x === "object") ? x : {}, FIT = ["충족", "부분", "미흡", "미확인"], MATCH = ["일치", "불일치", "확인 필요"];
   const vals = arr(v.values).map(x => ({ no: Math.round(+o(x).no) || 0, score: Math.max(0, Math.min(5, Math.round(+o(x).score) || 0)), evidence: str(o(x).evidence) }));
@@ -1604,6 +1619,7 @@ function normInterview(v) {
     jd: arr(v.jd).map(x => ({ req: str(o(x).req), fit: FIT.includes(o(x).fit) ? o(x).fit : "미확인", resume: str(o(x).resume), answer: str(o(x).answer) })).filter(x => x.req),
     values: CONSTANT_WAYS.map((w, i) => { const f = vals.find(x => x.no === i + 1) || (vals[i] && !vals[i].no ? vals[i] : {}); return { no: i + 1, name: w[0], score: f.score || 0, evidence: f.evidence || "" }; }),
     consistency: arr(v.consistency).map(x => ({ topic: str(o(x).topic), resume: str(o(x).resume), answer: str(o(x).answer), match: MATCH.includes(o(x).match) ? o(x).match : "확인 필요" })).filter(x => x.topic),
+    form: normIvForm(o(v.form)),
     strengths: arr(v.strengths).map(String).filter(Boolean), concerns: arr(v.concerns).map(String).filter(Boolean), followups: arr(v.followups).map(String).filter(Boolean), overall: str(v.overall),
   };
 }
@@ -1714,6 +1730,20 @@ function interviewView(v, table) {
     h("div", { class: "iv-col bad" }, h("h4", {}, "우려 · 리스크"), h("ul", {}, ...v.concerns.map(x => h("li", {}, rich(x)))))));
   if (v.followups.length) box.append(h("h4", {}, "다음 전형 · 레퍼런스 체크 질문"), h("ol", { class: "iv-q" }, ...v.followups.map(x => h("li", {}, rich(x)))));
   if (v.overall) box.append(h("div", { class: "iv-overall" }, h("b", {}, "판단 근거 종합 "), rich(v.overall)));
+  const f = v.form;
+  if (f) {
+    const vK = { YES: "ok", PARTIAL: "mid", NO: "bad", "미확인": "unk" }, lK = { "상": "ok", "중": "mid", "하": "bad", "미확인": "unk" };
+    const rfHit = f.redFlags.filter(x => x.hit);
+    const fb = h("details", { class: "iv-form" }, h("summary", {}, h("b", {}, "회사 면접 평가표 초안"), h("span", { class: "iv-role" }, ` ${f.stage} · 전사 기준 YES ${f.criteria.filter(x => x.verdict === "YES").length}/6 · Red Flag ${rfHit.length}건 · ${f.recommend}`)));
+    if (f.change6m.result || f.change6m.way || f.change6m.team) fb.append(h("h4", {}, "6개월 변화 예측"), table(["구분", "예측"], [["결과", f.change6m.result], ["일하는 방식·판단 기준", f.change6m.way], ["팀·조직 영향", f.change6m.team]].map(([a, b]) => h("tr", {}, h("td", { class: "nw" }, a), h("td", {}, rich(b || "-"))))));
+    fb.append(h("h4", {}, "전사 채용 기준"), table(["기준", "판정", "근거 사례"], f.criteria.map(x => h("tr", {}, h("td", {}, `${x.no}. ${x.name}`), h("td", { class: "nw" }, chip(x.verdict, vK[x.verdict])), h("td", {}, rich(x.evidence || "-"))))));
+    if (f.skills.length) fb.append(h("h4", {}, "직무 역량"), table(["역량", "수준", "근거"], f.skills.map(x => h("tr", {}, h("td", { class: "nw" }, rich(x.name)), h("td", { class: "nw" }, chip(x.level, lK[x.level])), h("td", {}, rich(x.evidence || "-"))))));
+    if (f.readyNow || f.develop) fb.append(table(["즉시 투입 가능", "보완 필요 · 육성 방안"], [h("tr", {}, h("td", {}, rich(f.readyNow || "-")), h("td", {}, rich(f.develop || "-")))]));
+    fb.append(h("h4", {}, "위험 신호 (Red Flag)"), h("ul", { class: "iv-rf" }, ...f.redFlags.map(x => h("li", { class: x.hit ? "hit" : "" }, (x.hit ? "☑ " : "☐ ") + x.name, x.hit && x.evidence ? h("span", { class: "iv-e" }, " · " + strip(x.evidence)) : null))));
+    fb.append(h("h4", {}, "종합 판단"), table(["잘 클 가능성", "유형", "최종 추천 (초안)"], [h("tr", {}, h("td", {}, chip(f.growth, lK[f.growth])), h("td", {}, f.fitType), h("td", {}, h("b", {}, f.recommend)))]),
+      f.watch ? h("p", {}, h("b", {}, "주의 · 관리 포인트 "), rich(f.watch)) : null, f.reason ? h("p", {}, h("b", {}, "사유 "), rich(f.reason)) : null);
+    box.append(fb);
+  }
   box.append(h("p", { class: "note" }, "AI가 대본·이력서에서 근거를 모은 것입니다. 점수는 참고용이고, 채용 판단은 면접관이 합니다."));
   return box;
 }
@@ -2070,6 +2100,8 @@ const CONSTANT_WAYS = [
   ["이곳에 조연은 없다", "직급·역할과 무관하게 주인의식으로 팀 성과를 책임지는가"],
 ];
 const CONSTANT_PERSONA = "일을 업으로 여기고 성장 수단으로 삼는 사람 · 스스로 정보를 찾고 모르면 묻고 바로 체화하는 문제해결력 · 모르는 것을 인정하고 자기 성공 경험에 매몰되지 않는 수용력 · 내 업무를 내가 리딩하는 책임감 · 빠른 성장 곡선";
+const COMPANY_CRITERIA = ["일을 성장 수단으로 인식하는가", "문제를 만나면 정보 탐색과 구조화를 먼저 하는가", "모르는 것을 인정하고 파고드는 태도가 있는가", "본인 업무에 대한 책임감과 오너십이 있는가", "학습 속도와 성장 곡선이 빠른가", "힘든 상황에서도 회사에 기여하려는 태도가 있는가"];
+const RED_FLAGS = ["결과 대비 본인 기여도 불분명", "실패 경험에서 책임 회피", "기준 없는 의사결정", "직무 외 이슈 무관심", "말과 행동의 불일치"];
 const isInterview = (m) => !!m && (m.mtype || "") === "면접";
 function interviewPrompt() {
   return `
@@ -2091,6 +2123,18 @@ ${CONSTANT_WAYS.map((w, i) => `  ${i + 1}. ${w[0]}: ${w[1]}`).join("\n")}
 "strengths":["강점 한 줄 (근거 포함)"],"concerns":["우려·리스크 한 줄 (근거 포함)"],
 "followups":["다음 전형·레퍼런스 체크에서 물어볼 질문"],
 "overall":"판단 근거 종합 2~3줄. 합격·불합격을 단정하지 않음"}
+- 회사 공식 면접 평가표 초안도 같이 채운다. interview 안에 아래 "form" 필드를 넣는다. 추상적 표현("좋아 보인다") 없이 대본·이력서의 구체적 사례로 근거를 적고, 근거가 없으면 '미확인'으로 둔다. 추천 의견은 면접관이 고칠 초안이다.
+"form":{"stage":"1차|2차|과제|최종|미정","change6m":{"result":"입사 6개월 뒤 결과 측면 변화(성과 지표·산출물·수치)","way":"일하는 방식·판단 기준 변화","team":"팀·조직에 미치는 영향"},
+"criteria":[{"no":1,"verdict":"YES|PARTIAL|NO|미확인","evidence":"근거 사례"}],
+"skills":[{"name":"직무 핵심 역량명","level":"상|중|하|미확인","evidence":"근거"}],
+"readyNow":"즉시 투입 가능한 역량","develop":"보완이 필요한 역량과 육성 방안",
+"redFlags":[{"no":1,"hit":false,"evidence":"해당하면 근거"}],
+"growth":"상|중|하|미확인","fitType":"즉시 전력감|육성형|미스핏|미확인","watch":"채용 시 주의·관리 포인트",
+"recommend":"채용 강력 추천|조건부 추천|채용 보류|채용 비추천|판단 보류","reason":"추천·비추천 사유"}
+- form.criteria는 아래 회사 채용 기준 6개를 순서대로 모두 넣는다:
+${COMPANY_CRITERIA.map((c, i) => `  ${i + 1}. ${c}`).join("\n")}
+- form.skills는 JD에서 뽑은 핵심 역량 3개(상: 즉시 투입 가능 / 중: 일부 가이드 필요 / 하: 상당한 교육 필요).
+- form.redFlags는 아래 5개를 순서대로 모두 넣는다: ${RED_FLAGS.map((x, i) => `${i + 1}. ${x}`).join(" / ")}
 - jd는 JD의 주요 요건을 5~10개로 나눈다. values는 8개 모두 넣는다(score 1~5, 근거 없으면 0). consistency는 경력·성과·이직 사유 등 3~6개.`;
 }
 const TYPE_RULES = {
