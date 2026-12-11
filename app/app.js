@@ -1834,6 +1834,36 @@ async function copyReport(m) {
     toast("정리본을 복사했습니다. 노션 · 메일에 붙여 넣으세요");
   } catch { copyText(text); }
 }
+/* 면접 결과(제목~판단 근거 종합)만 떼어 이미지·HTML로 (2026-12-11) */
+function ivSnap(m) {
+  const full = reportView(m.report, m), out = h("div", { class: "rep ivsnap" });
+  for (const c of [...full.children]) { out.append(c); if (c.classList.contains("iv")) break; }
+  const iv = out.querySelector(".iv"); if (iv) iv.querySelectorAll("details.iv-form, p.note").forEach(x => x.remove());
+  return out;
+}
+let H2C = null;
+const loadH2C = () => H2C || (H2C = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"; sc.onload = () => ok(window.html2canvas); sc.onerror = () => { H2C = null; no(new Error("이미지 도구를 불러오지 못했습니다")); }; document.head.append(sc); }));
+async function ivPng(m) {
+  const [h2c] = await Promise.all([loadH2C(), document.fonts ? document.fonts.ready : null]);
+  const host = h("div", { style: "position:fixed;left:-12000px;top:0;width:880px;padding:28px 32px;background:#fff;color:#1c1c1e" }, ivSnap(m));
+  document.body.append(host);
+  try { const cv = await h2c(host, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false }); return await new Promise(r => cv.toBlob(r, "image/png")); }
+  finally { host.remove(); }
+}
+function ivCopyImage(m) {
+  const p = ivPng(m);
+  if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+    toast("이미지를 만드는 중…", 3000);
+    navigator.clipboard.write([new ClipboardItem({ "image/png": p })]).then(() => toast("면접 결과를 이미지로 복사했습니다. 노션에 붙여 넣으세요 (Ctrl+V)", 5000))
+      .catch(async () => { try { const b = await p; if (dl) { await dl.save({ filename: ivName(m) + ".png", data: b }); toast("복사가 막혀 PNG 파일로 내려받았습니다. 노션에 끌어다 넣으세요", 6000); } else toast("이미지 복사가 막혔습니다", 5000); } catch (e) { toast((e && e.message) || "이미지를 만들지 못했습니다", 6000); } });
+  } else p.then(b => dl && dl.save({ filename: ivName(m) + ".png", data: b })).catch(e => toast((e && e.message) || "이미지를 만들지 못했습니다", 6000));
+}
+const ivName = (m) => (strip(m.report.title || m.title) || "면접 결과").replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim();
+async function ivSaveHtml(m) {
+  const css = [...document.querySelectorAll("style")].map(x => x.textContent).join("\n");
+  const doc = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(ivName(m))}</title><style>${css}\nbody{background:#fff;overflow:auto;height:auto}.ivsnap{max-width:880px;margin:32px auto;padding:0 24px}</style></head><body>${ivSnap(m).outerHTML}</body></html>`;
+  try { await dl.save({ filename: ivName(m) + ".html", data: new Blob([doc], { type: "text/html" }) }); toast("면접 결과를 HTML로 내려받았습니다. 브라우저로 열면 한 화면에 보입니다", 5000); } catch (e) { if (!(e && (e.code === "dismissed" || e.code === "declined"))) toast("내려받지 못했습니다"); }
+}
 function reportTools(m) {
   const save = async () => {
     const doc = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(strip(m.report.title || m.title))}</title><style>${EXPORT_CSS}</style></head><body>${reportView(m.report, m).outerHTML}</body></html>`;
@@ -1843,7 +1873,9 @@ function reportTools(m) {
   return h("div", { class: "rtools", style: "margin-top:24px" },
     h("button", { class: "btn", type: "button", onclick: () => copyReport(m) }, "정리본 복사"),
     m.report.share ? h("button", { class: "btn", type: "button", onclick: () => copyText(strip(m.report.share)) }, "공유용 요약 복사") : null,
-    dl ? h("button", { class: "btn", type: "button", onclick: save }, "파일로 내려받기") : null);
+    dl ? h("button", { class: "btn", type: "button", onclick: save }, "파일로 내려받기") : null,
+    m.report.interview ? h("button", { class: "btn", type: "button", title: "제목부터 판단 근거 종합까지를 이미지로 복사합니다. 노션에 그대로 붙습니다", onclick: () => ivCopyImage(m) }, "면접 결과 이미지 복사") : null,
+    m.report.interview && dl ? h("button", { class: "btn", type: "button", title: "제목부터 판단 근거 종합까지를 한 장짜리 HTML로 내려받습니다", onclick: () => ivSaveHtml(m) }, "면접 결과 HTML") : null);
 }
 
 /* ---------- 할 일 ---------- */
