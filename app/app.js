@@ -1741,13 +1741,11 @@ function interviewView(v, table) {
   if (v.asked && v.asked.length) { const ak = { "답변함": "ok", "일부": "mid", "미질문": "unk" }, done = v.asked.filter(x => x.status !== "미질문").length;
     box.append(h("h4", {}, `준비 질문 체크 (${done}/${v.asked.length} 다룸)`), h("ul", { class: "iv-rf" }, ...v.asked.map(x => h("li", {}, chip(x.status, ak[x.status]), " ", rich(x.q))))); }
   if (v.jd.length) { const cnt = k => v.jd.filter(x => x.fit === k).length, ks = ["충족", "부분", "미흡", "미확인"];
-    box.append(h("h4", {}, `JD 요건별 적합도 (${met}/${v.jd.length} 충족)`),
-      h("div", { class: "jd-cov", title: ks.map(k => `${k} ${cnt(k)}`).join(" · ") }, ...ks.filter(k => cnt(k)).map(k => h("i", { class: fitK[k], style: `flex:${cnt(k)}` }))),
-      h("div", { class: "jd-cov-l" }, ...ks.filter(k => cnt(k)).map(k => h("span", {}, chip(k, fitK[k]), ` ${cnt(k)}`))),
-      h("div", { class: "jd-map" }, ...v.jd.map(x => h("div", { class: "jd-row " + fitK[x.fit] },
-        h("div", { class: "jd-req" }, chip(x.fit, fitK[x.fit]), " ", rich(x.req)),
-        h("div", { class: "jd-ev" }, h("i", {}, "이력서"), x.resume ? rich(x.resume) : h("span", { class: "unk" }, "근거 없음")),
-        h("div", { class: "jd-ev" }, h("i", {}, "면접"), x.answer ? rich(x.answer) : h("span", { class: "unk" }, "근거 없음")))))); }
+    box.append(h("h4", {}, `JD 요건별 적합도 (${ks.filter(k => cnt(k)).map(k => `${k} ${cnt(k)}`).join(" · ")} / ${v.jd.length})`),
+      table(["JD 요건", "이력서 근거", "면접 근거", "판정"], v.jd.map(x => h("tr", {}, h("td", {}, rich(x.req)),
+        h("td", {}, x.resume ? rich(x.resume) : h("span", { class: "iv-e" }, "근거 없음")),
+        h("td", {}, x.answer ? rich(x.answer) : h("span", { class: "iv-e" }, "근거 없음")),
+        h("td", { class: "nw fit-t " + (fitK[x.fit] || "unk") }, x.fit))))); }
   box.append(h("h4", {}, "회사 핏: 콘스탄트 일하는 방식 8원칙"), h("div", { class: "iv-bars" }, ...v.values.map(x => h("div", { class: "iv-bar" + (x.score ? "" : " none") },
     h("span", { class: "iv-n" }, `${x.no}. ${x.name}`),
     h("span", { class: "iv-track", title: x.score ? `${x.score}/5` : "근거 없음" }, h("span", { class: "iv-fill s" + x.score, style: `width:${x.score * 20}%` })),
