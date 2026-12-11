@@ -1572,7 +1572,7 @@ function organizePrompt(m, text, style, extra, hasImg, meet) {
 ${rulesText()}
 
 이번 정리 방향: ${style.label}
-- ${style.rule}${style.k === "report" && (text || "").length > 15000 ? "\n- 이번 원문은 긴 회의다. sections는 정확히 6개, 각 section의 points는 정확히 7개로 쓴다. points는 한 줄에 사실·숫자·근거·발언자를 함께 담아 구체적으로 쓴다." : style.k === "report" && (text || "").length > 7000 ? "\n- sections는 정확히 5개, 각 section의 points는 정확히 5개로 쓴다." : ""}${meet && TYPE_RULES[M.data.mtype] ? `
+- ${style.rule}${meet && isInterview(M.data) ? interviewPrompt() : style.k === "report" && (text || "").length > 15000 ? "\n- 이번 원문은 긴 회의다. sections는 정확히 6개, 각 section의 points는 정확히 7개로 쓴다. points는 한 줄에 사실·숫자·근거·발언자를 함께 담아 구체적으로 쓴다." : style.k === "report" && (text || "").length > 7000 ? "\n- sections는 정확히 5개, 각 section의 points는 정확히 5개로 쓴다." : ""}${meet && TYPE_RULES[M.data.mtype] ? `
 
 회의 종류별 정리 방식 (${M.data.mtype})
 - ${TYPE_RULES[M.data.mtype].rule}` : ""}
@@ -1596,6 +1596,17 @@ quad 기준: q1 긴급·임팩트 큼(지금), q2 덜 긴급·임팩트 큼(계�
 원문
 ${text || "(글 없음. 첨부 필기만 있음)"}`;
 }
+function normInterview(v) {
+  const o = (x) => (x && typeof x === "object") ? x : {}, FIT = ["충족", "부분", "미흡", "미확인"], MATCH = ["일치", "불일치", "확인 필요"];
+  const vals = arr(v.values).map(x => ({ no: Math.round(+o(x).no) || 0, score: Math.max(0, Math.min(5, Math.round(+o(x).score) || 0)), evidence: str(o(x).evidence) }));
+  return {
+    candidate: str(v.candidate, "미정"), role: str(v.role, "미정"),
+    jd: arr(v.jd).map(x => ({ req: str(o(x).req), fit: FIT.includes(o(x).fit) ? o(x).fit : "미확인", resume: str(o(x).resume), answer: str(o(x).answer) })).filter(x => x.req),
+    values: CONSTANT_WAYS.map((w, i) => { const f = vals.find(x => x.no === i + 1) || (vals[i] && !vals[i].no ? vals[i] : {}); return { no: i + 1, name: w[0], score: f.score || 0, evidence: f.evidence || "" }; }),
+    consistency: arr(v.consistency).map(x => ({ topic: str(o(x).topic), resume: str(o(x).resume), answer: str(o(x).answer), match: MATCH.includes(o(x).match) ? o(x).match : "확인 필요" })).filter(x => x.topic),
+    strengths: arr(v.strengths).map(String).filter(Boolean), concerns: arr(v.concerns).map(String).filter(Boolean), followups: arr(v.followups).map(String).filter(Boolean), overall: str(v.overall),
+  };
+}
 function normReport(j) {
   const o = (x) => (x && typeof x === "object") ? x : {};
   const sm = o(j.summary), qk = (q) => /^q[1-4]$/.test(q) ? q : "q2";
@@ -1610,6 +1621,7 @@ function normReport(j) {
     checks: arr(j.checks).map(c => ({ item: str(o(c).item, typeof c === "string" ? c : ""), type: str(o(c).type), who: str(o(c).who, UNDEF) })).filter(c => c.item),
     ideas: arr(j.ideas).map(i => ({ title: str(o(i).title, typeof i === "string" ? i : ""), detail: str(o(i).detail) })).filter(i => i.title),
     share: str(j.share),
+    interview: j.interview && typeof j.interview === "object" ? normInterview(o(j.interview)) : null,
     agenda: arr(j.agenda).map(a => ({ no: +o(a).no || 0, decision: str(o(a).decision), todos: arr(o(a).todos).map(t => ({ task: str(o(t).task), owner: str(o(t).owner, UNDEF), due: str(o(t).due, UNDEF) })).filter(t => t.task) })),
   };
 }
@@ -1678,6 +1690,33 @@ function rich(text) {
   return f;
 }
 const td = (v, cls) => { const und = !v || v === UNDEF; return h("td", { class: [cls, und ? "undef" : ""].filter(Boolean).join(" ") }, und ? UNDEF : rich(v)); };
+function interviewView(v, table) {
+  const chip = (t, k) => h("span", { class: "ivc " + k }, t);
+  const fitK = { "충족": "ok", "부분": "mid", "미흡": "bad", "미확인": "unk" }, mK = { "일치": "ok", "불일치": "bad", "확인 필요": "unk" };
+  const met = v.jd.filter(x => x.fit === "충족").length, part = v.jd.filter(x => x.fit === "부분").length;
+  const sc = v.values.filter(x => x.score > 0), avg = sc.length ? (sc.reduce((a, x) => a + x.score, 0) / sc.length) : 0;
+  const box = h("div", { class: "iv" });
+  box.append(h("div", { class: "iv-head" },
+    h("div", {}, h("b", {}, strip(v.candidate)), h("span", { class: "iv-role" }, strip(v.role))),
+    h("div", { class: "iv-kpis" },
+      h("div", { class: "iv-kpi" }, h("i", {}, "JD 요건 충족"), h("b", {}, v.jd.length ? `${met}/${v.jd.length}` : "-"), part ? h("small", {}, `부분 ${part}`) : null),
+      h("div", { class: "iv-kpi" }, h("i", {}, "회사 핏 평균"), h("b", {}, sc.length ? avg.toFixed(1) : "-"), h("small", {}, `/5 · 근거 ${sc.length}/8`)),
+      h("div", { class: "iv-kpi" }, h("i", {}, "이력서 불일치"), h("b", {}, String(v.consistency.filter(x => x.match === "불일치").length)), h("small", {}, `확인 필요 ${v.consistency.filter(x => x.match === "확인 필요").length}`)))));
+  if (v.jd.length) box.append(h("h4", {}, "JD 요건별 적합도"), table(["요건", "판정", "이력서 근거", "면접 근거"], v.jd.map(x => h("tr", {}, h("td", {}, rich(x.req)), h("td", { class: "nw" }, chip(x.fit, fitK[x.fit])), h("td", {}, rich(x.resume || "-")), h("td", {}, rich(x.answer || "-"))))));
+  box.append(h("h4", {}, "회사 핏: 콘스탄트 일하는 방식 8원칙"), h("div", { class: "iv-bars" }, ...v.values.map(x => h("div", { class: "iv-bar" + (x.score ? "" : " none") },
+    h("span", { class: "iv-n" }, `${x.no}. ${x.name}`),
+    h("span", { class: "iv-track", title: x.score ? `${x.score}/5` : "근거 없음" }, h("span", { class: "iv-fill s" + x.score, style: `width:${x.score * 20}%` })),
+    h("span", { class: "iv-s" }, x.score ? String(x.score) : "?"),
+    h("span", { class: "iv-e" }, x.evidence ? rich(x.evidence) : "근거 없음 · 다음 전형에서 확인")))));
+  if (v.consistency.length) box.append(h("h4", {}, "이력서 ↔ 면접 답변 대조"), table(["항목", "이력서", "면접 답변", "대조"], v.consistency.map(x => h("tr", {}, h("td", { class: "nw" }, rich(x.topic)), h("td", {}, rich(x.resume || "-")), h("td", {}, rich(x.answer || "-")), h("td", { class: "nw" }, chip(x.match, mK[x.match]))))));
+  if (v.strengths.length || v.concerns.length) box.append(h("div", { class: "iv-two" },
+    h("div", { class: "iv-col ok" }, h("h4", {}, "강점"), h("ul", {}, ...v.strengths.map(x => h("li", {}, rich(x))))),
+    h("div", { class: "iv-col bad" }, h("h4", {}, "우려 · 리스크"), h("ul", {}, ...v.concerns.map(x => h("li", {}, rich(x)))))));
+  if (v.followups.length) box.append(h("h4", {}, "다음 전형 · 레퍼런스 체크 질문"), h("ol", { class: "iv-q" }, ...v.followups.map(x => h("li", {}, rich(x)))));
+  if (v.overall) box.append(h("div", { class: "iv-overall" }, h("b", {}, "판단 근거 종합 "), rich(v.overall)));
+  box.append(h("p", { class: "note" }, "AI가 대본·이력서에서 근거를 모은 것입니다. 점수는 참고용이고, 채용 판단은 면접관이 합니다."));
+  return box;
+}
 function reportView(r, m) {
   const out = h("div", { class: "rep" });
   out.append(h("h2", { class: "rep-title" }, strip(r.title || m.title)));
@@ -1688,6 +1727,7 @@ function reportView(r, m) {
   let no = 0;
   const sec = (title, ...kids) => h("section", {}, h("h3", {}, h("span", { class: "no" }, ++no + "."), title), ...kids);
   const table = (heads, rows) => h("table", {}, h("thead", {}, h("tr", {}, ...heads.map(x => h("th", {}, x)))), h("tbody", {}, ...rows));
+  if (r.interview) out.append(interviewView(r.interview, table));
   for (const x of r.sections) out.append(sec(x.head && x.message ? `${strip(x.head)}: ${strip(x.message)}` : strip(x.head || x.message), x.points.length ? ul(x.points) : null));
   if (r.decisions.length) out.append(sec("결정 사항", table(["결정", "이유"], r.decisions.map(d => h("tr", {}, h("td", {}, rich(d.what)), h("td", {}, rich(d.why)))))));
   if (r.actions.length) {
@@ -1715,6 +1755,9 @@ function reportText(r, m) {
   if (r.actions.length) { L.push("", `${++no}. 다음 할 일`); r.actions.forEach(a => L.push(`  - [${QUADS[a.quad].name}] ${strip(a.task)} · ${a.owner} · ${a.due}`)); }
   if (r.risks.length) { L.push("", `${++no}. 리스크와 판단 변경 조건`); r.risks.forEach(x => L.push(`  - ${strip(x.issue)}${x.watch ? " → " + strip(x.watch) : ""}`)); }
   if (r.checks.length) { L.push("", `${++no}. 확인 필요 사항`); r.checks.forEach(c => L.push(`  - ${strip(c.item)} (${c.type || "-"}, ${c.who})`)); }
+  if (r.interview) { const v = r.interview; L.push("", `${++no}. 면접 평가 근거 (${strip(v.candidate)} · ${strip(v.role)})`);
+    v.jd.forEach(x => L.push(`  - [JD ${x.fit}] ${strip(x.req)}`)); v.values.forEach(x => L.push(`  - [핏 ${x.score || "?"}/5] ${x.name}${x.evidence ? ": " + strip(x.evidence) : ""}`));
+    v.followups.forEach(x => L.push("  - [확인 질문] " + strip(x))); }
   return L.join("\n");
 }
 const EXPORT_CSS = `@font-face{font-family:"KoPub";src:local("KoPubWorldDotum Medium"),url("https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_two@1.0/KoPubDotumMedium.woff") format("woff")}body{font-family:"KoPub","KoPubWorld Dotum",-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1c1c1e;line-height:1.7;font-size:14.5px}
@@ -2013,14 +2056,50 @@ function undoGroup() {
 }
 
 /* ---------- 회의 (안건 양식 + 대본 칸) ---------- */
-const MTYPES = ["일반 회의", "주간 회의", "아이디어 회의", "보고 · 결재", "외부 미팅", "세미나 · 컨퍼런스"];
+const MTYPES = ["일반 회의", "주간 회의", "아이디어 회의", "보고 · 결재", "외부 미팅", "세미나 · 컨퍼런스", "면접"];
 // 회의 종류별로 정리 틀을 바꾼다 (자동 정리 때 style은 종류에 맞춰 고름)
+/* 면접: 회사 기준은 노션 '월간리뷰 템플릿'의 콘스탄트 일하는 방식 8원칙(2026)과 '팀 콘스탄트가 일하는 법'의 인재상 */
+const CONSTANT_WAYS = [
+  ["내가 서는 순간, 여기가 바로 콘스탄트다", "누가 보지 않아도 회사 기준대로 일관되게 행동하는가"],
+  ["길을 열든, 어깨를 맞대든, 비켜주든", "리드·협력·양보 중 상황에 맞는 기여 방식을 고르는가"],
+  ["나도 알고, 너도 알고, 우리가 알고", "결과뿐 아니라 과정·맥락·의도를 먼저 공유하는가"],
+  ["실패를 숨기는 것, 그게 진짜 실패다", "문제·실수를 숨기지 않고 드러내 원인을 분석하는가"],
+  ["시간을 세지 않고, 임팩트를 세자", "투입 시간이 아니라 만든 결과와 변화로 기여를 설명하는가"],
+  ["완벽보다는, 70% 확신으로 뚫는다", "불확실해도 기한 안에 실행하고 움직이며 개선하는가"],
+  ["why me? 보다 why not!", "역할 밖 기회도 스스로 손들고 도전하는가"],
+  ["이곳에 조연은 없다", "직급·역할과 무관하게 주인의식으로 팀 성과를 책임지는가"],
+];
+const CONSTANT_PERSONA = "일을 업으로 여기고 성장 수단으로 삼는 사람 · 스스로 정보를 찾고 모르면 묻고 바로 체화하는 문제해결력 · 모르는 것을 인정하고 자기 성공 경험에 매몰되지 않는 수용력 · 내 업무를 내가 리딩하는 책임감 · 빠른 성장 곡선";
+const isInterview = (m) => !!m && (m.mtype || "") === "면접";
+function interviewPrompt() {
+  return `
+면접 정리 추가 규칙 (이 기록은 채용 면접이다)
+- 원문 앞부분의 'JD'와 '이력서' 칸, 첨부 이미지, 녹음 대본을 함께 본다. JD·이력서가 비어 있으면 대본에서 확인되는 것만 쓰고 checks에 'JD·이력서 미첨부'를 적는다.
+- 목적은 채용 판단 근거 정리다. 채용·불합격을 단정하지 않는다. 최종 판단은 면접관이 한다.
+- 나이·성별·혼인·임신·출산·가족·출신 지역·신체 조건·종교·정치 성향 등 직무와 무관한 개인 정보는 평가하지 않고 기록하지도 않는다.
+- 점수는 대본·이력서에 근거가 있을 때만 준다. 근거가 없으면 0(근거 없음)으로 두고 followups에 확인 질문을 넣는다.
+- 회사 일하는 방식 8원칙 (values의 no 순서):
+${CONSTANT_WAYS.map((w, i) => `  ${i + 1}. ${w[0]}: ${w[1]}`).join("\n")}
+- 회사 인재상: ${CONSTANT_PERSONA}
+- sections는 '후보자 개요 → 직무 역량(JD) → 회사 핏 → 강점 → 우려 → 다음 전형 확인 사항' 흐름으로 4~6개.
+- decisions는 면접 자리에서 실제로 정한 것(다음 전형 일정 등)만. actions는 레퍼런스 체크·처우 협의·결과 통보 같은 후속 조치.
+- 출력 JSON에 아래 "interview" 필드를 반드시 추가한다:
+"interview":{"candidate":"후보자 이름 또는 미정","role":"지원 포지션 또는 미정",
+"jd":[{"req":"JD 요건 한 줄","fit":"충족|부분|미흡|미확인","resume":"이력서 근거 한 줄 또는 빈 문자열","answer":"면접 답변 근거 한 줄 또는 빈 문자열"}],
+"values":[{"no":1,"score":0,"evidence":"그 점수의 근거가 된 답변·사례 한 줄 또는 빈 문자열"}],
+"consistency":[{"topic":"대조 항목","resume":"이력서 내용","answer":"면접 답변","match":"일치|불일치|확인 필요"}],
+"strengths":["강점 한 줄 (근거 포함)"],"concerns":["우려·리스크 한 줄 (근거 포함)"],
+"followups":["다음 전형·레퍼런스 체크에서 물어볼 질문"],
+"overall":"판단 근거 종합 2~3줄. 합격·불합격을 단정하지 않음"}
+- jd는 JD의 주요 요건을 5~10개로 나눈다. values는 8개 모두 넣는다(score 1~5, 근거 없으면 0). consistency는 경력·성과·이직 사유 등 3~6개.`;
+}
 const TYPE_RULES = {
   "일반 회의": { style: "report", brief: "안건별 논의 → 결정 → 할 일", rule: "안건별로 논의 → 결정 → 할 일 순으로 정리한다." },
   "주간 회의": { style: "action", brief: "사람·프로젝트별 지난주 한 일 / 이번 주 할 일 / 막힌 점", rule: "주간 회의록으로 정리한다. sections는 사람·프로젝트별로 나누고 각 section의 points는 '지난주 한 일 / 이번 주 할 일 / 막힌 점·도움 필요' 순서로 적는다. 담당자별 이번 주 할 일을 actions에 빠짐없이 넣는다." },
   "아이디어 회의": { style: "report", brief: "아이디어 묶음별 장점·우려·검증 방법 → 고른 것·검증할 일", rule: "나온 아이디어를 ideas에 빠짐없이 넣고, sections는 아이디어 묶음(주제)별로 장점·우려·검증 방법을 정리한다. 고른 아이디어는 decisions, 검증·조사할 일은 actions에 넣는다." },
   "보고 · 결재": { style: "report", brief: "보고 안건별 보고 내용 → 피드백·지시 → 결재 결과", rule: "보고 회의록으로 정리한다. sections는 보고 안건별로 '보고 내용 → 받은 피드백·지시 → 결재 결과(승인·보류·수정)'를 적는다. 승인·반려 등 결재 결과는 decisions, 받은 지시와 수정 요청은 actions에 넣는다." },
   "외부 미팅": { style: "report", brief: "상대의 요구·관심사 → 합의 사항 → 양쪽 후속 조치", rule: "외부 미팅록으로 정리한다. 상대 회사·참석자와 그들의 요구·관심사를 먼저 적고, 합의 사항은 decisions에 넣는다. actions는 우리 쪽 후속 조치와 상대가 약속한 것을 구분해 owner에 소속을 밝힌다." },
+  "면접": { style: "report", brief: "JD 요건별 적합도 · 회사 핏(일하는 방식 8원칙) · 이력서 대조 · 다음 전형 확인 질문", rule: "채용 면접 기록으로 정리한다. 면접 정리 추가 규칙을 따른다." },
   "세미나 · 컨퍼런스": { style: "detail", brief: "세션별 핵심·인사이트 → 우리 회사에 적용할 점", rule: "세미나·컨퍼런스 참관 기록으로 정리한다. sections는 세션(연사·주제)별로 핵심 내용과 인사이트를 적고, 마지막 section은 '우리 회사에 적용할 점'으로 한다. decisions는 보통 비워 두고, 더 알아볼 자료·적용 검토는 actions에 (제안)으로 넣는다. 연사가 말한 숫자·사례는 원문 그대로 옮긴다. 작성자가 직접 적은 메모의 항목은 하나도 빠뜨리지 말고 모두 반영하고, 대본에서 그 항목을 뒷받침하는 사례·숫자·인용을 찾아 덧붙인다. 대본이 음성 인식 자막이라 오인식이 많으면 메모를 뼈대로 삼고 대본은 확인된 부분만 쓴다." },
 };
 const nid = () => Math.random().toString(36).slice(2, 9);
@@ -2054,7 +2133,7 @@ async function newMeeting() {
 }
 function editable(m) {
   const ag = arr(m.agenda).map(a => ({ id: a.id || nid(), title: str(a.title), discuss: a.discuss || "", decision: a.decision || "", todos: arr(a.todos).map(t => ({ t: t.t || "", owner: t.owner || "", due: t.due || "", done: !!t.done })) }));
-  return { title: m.title || "", date: m.date || todayStr(), time: m.time || "", mtype: m.mtype || "일반 회의", people: arr(m.people).map(String), agenda: ag, memo: m.memo || "", txStatus: m.txStatus || (m.hasTranscript ? "done" : "none") };
+  return { title: m.title || "", date: m.date || todayStr(), time: m.time || "", mtype: m.mtype || "일반 회의", people: arr(m.people).map(String), agenda: ag, memo: m.memo || "", jd: m.jd || "", resume: m.resume || "", txStatus: m.txStatus || (m.hasTranscript ? "done" : "none") };
 }
 function schedMeeting() { clearTimeout(M.t); M.t = setTimeout(flushMeeting, 800); }
 async function flushMeeting() {
@@ -2063,10 +2142,10 @@ async function flushMeeting() {
   if (!M.id || !M.data || !db || !canWrite) return;
   if (M.saving) { M.queued = true; return; }
   const id = M.id, d = M.data;
-  const patch = { title: d.title.trim(), date: d.date, time: d.time, mtype: d.mtype, people: d.people, agenda: d.agenda, memo: d.memo.slice(0, 30000), txStatus: d.txStatus, updatedAt: Date.now(), fresh: false,
+  const patch = { title: d.title.trim(), date: d.date, time: d.time, mtype: d.mtype, people: d.people, agenda: d.agenda, memo: d.memo.slice(0, 30000), jd: (d.jd || "").slice(0, 30000), resume: (d.resume || "").slice(0, 60000), txStatus: d.txStatus, updatedAt: Date.now(), fresh: false,
     preview: [d.title, ...d.agenda.map(a => [a.title, a.discuss, a.decision].filter(Boolean).join(" ")), d.memo].filter(Boolean).join("\n").slice(0, 300) };
   const m = S.meetings.find(x => x.id === id);
-  if (m && JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "txStatus"].map(k => m[k])) === JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "txStatus"].map(k => patch[k]))) return;
+  if (m && JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "jd", "resume", "txStatus"].map(k => m[k] || "")) === JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "jd", "resume", "txStatus"].map(k => patch[k] || ""))) return;
   if (JSON.stringify(patch).length > 300000) { toast("회의록이 너무 길어 저장하지 못했습니다"); return; }
   M.saving = true;
   try { await db.doc("meetings/" + id).update(patch); if (m) Object.assign(m, patch); if (M.dom && M.dom.state) M.dom.state.textContent = "저장됨"; }
@@ -2226,7 +2305,14 @@ function buildForm(focusSel) {
   const addA = h("button", { type: "button", class: "addrow", disabled: ro, onclick: () => { d.agenda.push(emptyAgenda()); schedMeeting(); buildForm(`.agenda[data-i="${d.agenda.length - 1}"] .a-title`); } }, "안건 추가");
   const memoE = mBed(d.memo, "안건에 넣기 애매한 내용, 회의 중 떠오른 생각 · ‘/’로 블록 넣기", "기타 메모", v => d.memo = v, "", ro);
   M.dom.memoEd = memoE; const memo = memoE.el;
-  F.replaceChildren(dline, title, props, ...agendas, addA, h("div", { class: "msec" }, h("div", { class: "msec-h" }, "기타 메모"), memo));
+  const ivx = [];
+  if (isInterview(d)) {
+    const jdE = mBed(d.jd || "", "채용 공고(JD)를 붙여 넣으세요 · 노션 JD 페이지 내용을 복사해 와도 됩니다", "JD", v => d.jd = v, "", ro);
+    const rsE = mBed(d.resume || "", "이력서·경력기술서 내용을 붙여 넣으세요 · 종이 이력서는 사진으로 첨부해도 읽습니다", "이력서", v => d.resume = v, "", ro);
+    M.dom.ivEds = [jdE, rsE];
+    ivx.push(h("div", { class: "msec" }, h("div", { class: "msec-h" }, "JD (직무 기술서)"), jdE.el), h("div", { class: "msec" }, h("div", { class: "msec-h" }, "이력서"), rsE.el));
+  } else M.dom.ivEds = null;
+  F.replaceChildren(dline, title, props, ...ivx, ...agendas, addA, h("div", { class: "msec" }, h("div", { class: "msec-h" }, isInterview(d) ? "면접 메모" : "기타 메모"), memo));
   if (focusSel) { const el = $(focusSel, F); if (el) el.focus(); }
 }
 const ampm = (t) => { if (!t) return ""; const [hh, mm] = t.split(":").map(Number); if (isNaN(hh)) return t; return `${hh < 12 ? "오전" : "오후"} ${hh % 12 || 12}:${pad2(mm || 0)}`; };
@@ -2245,7 +2331,7 @@ function metaPop(anchor) {
   const ch = () => { schedMeeting(); refreshMeta(); if (M.dom && M.dom.state) M.dom.state.textContent = "편집 중…"; };
   const date = h("input", { type: "date", value: d.date, "aria-label": "날짜", onchange: (e) => { d.date = e.target.value || todayStr(); ch(); } });
   const time = h("input", { type: "time", value: d.time, "aria-label": "시간", onchange: (e) => { d.time = e.target.value; ch(); } });
-  const type = h("select", { "aria-label": "회의 유형", onchange: (e) => { d.mtype = e.target.value; ch(); } }, ...MTYPES.concat(MTYPES.includes(d.mtype) ? [] : [d.mtype]).map(t => h("option", { value: t, selected: t === d.mtype }, t)));
+  const type = h("select", { "aria-label": "회의 유형", onchange: (e) => { const was = isInterview(d); d.mtype = e.target.value; ch(); if (was !== isInterview(d) && M.dom && M.dom.form) buildForm(); } }, ...MTYPES.concat(MTYPES.includes(d.mtype) ? [] : [d.mtype]).map(t => h("option", { value: t, selected: t === d.mtype }, t)));
   const chips = h("div", { class: "mp-chips" });
   const pin = h("input", { type: "text", class: "mp-pin", placeholder: "이름 입력 후 Enter", "aria-label": "참석자 추가" });
   const draw = () => chips.replaceChildren(...d.people.map((p, i) => h("button", { type: "button", class: "pchip", title: "누르면 삭제", onclick: () => { d.people.splice(i, 1); ch(); draw(); } }, p, h("span", { "aria-hidden": "true" }, " ×"))));
@@ -2296,6 +2382,7 @@ function meetingMenu(anchor) {
 }
 function meetingDigest(withTx = true) {
   const d = M.data, L = [`제목: ${d.title || "(없음)"}`, `일시: ${fmtDate(d.date)} ${d.time || ""}`.trim(), `유형: ${d.mtype}`, `참석자: ${d.people.join(", ") || "(기재 없음)"}`];
+  if (isInterview(d)) { L.push("", "JD:", (d.jd || "").trim() || "(첨부 없음)", "", "이력서:", (d.resume || "").trim() || "(첨부 없음)"); }
   d.agenda.forEach((a, i) => {
     if (!a.title && !a.discuss && !a.decision && !a.todos.length) return;
     L.push("", `안건 ${i + 1}. ${a.title || "(제목 없음)"}`);

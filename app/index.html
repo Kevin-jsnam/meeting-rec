@@ -138,6 +138,34 @@ svg { flex: none; }
 .rep h3 { font-size: 16.5px; font-weight: 700; margin: 0 0 8px; }
 .rep h3 .no { color: var(--hl); margin-right: 6px; }
 .rep-sum { border: 1px solid var(--fg); border-radius: 6px; padding: 16px 20px; display: grid; gap: 10px; }
+.iv { border: 1px solid var(--line, #e6e6e3); border-radius: 10px; padding: 16px 18px; display: grid; gap: 10px; }
+.iv h4 { font-size: 14px; margin: 8px 0 0; }
+.iv-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.iv-head > div:first-child b { font-size: 18px; margin-right: 8px; }
+.iv-role { color: #6e6e73; font-size: 13.5px; }
+.iv-kpis { display: flex; gap: 10px; flex-wrap: wrap; }
+.iv-kpi { display: grid; min-width: 96px; padding: 8px 12px; border-radius: 8px; background: rgba(127,127,127,.08); }
+.iv-kpi i { font-style: normal; font-size: 11.5px; color: #6e6e73; }
+.iv-kpi b { font-size: 22px; line-height: 1.2; color: var(--hl, #1f3f8f); }
+.iv-kpi small { font-size: 11.5px; color: #8e8e93; }
+.ivc { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.ivc.ok { background: #e1eafb; color: #1d4fb8; } .ivc.mid { background: #fff1d6; color: #9a6500; } .ivc.bad { background: #fbe4e1; color: #b3261e; } .ivc.unk { background: rgba(127,127,127,.14); color: #6e6e73; }
+.iv-bars { display: grid; gap: 6px; }
+.iv-bar { display: grid; grid-template-columns: minmax(150px, 240px) minmax(80px, 160px) 18px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
+.iv-n { font-weight: 600; }
+.iv-track { height: 10px; border-radius: 5px; background: rgba(127,127,127,.15); overflow: hidden; }
+.iv-fill { display: block; height: 100%; background: var(--hl, #1f3f8f); }
+.iv-fill.s1, .iv-fill.s2 { background: #b3261e; } .iv-fill.s3 { background: #c98a00; }
+.iv-s { font-weight: 700; text-align: center; }
+.iv-e { color: #6e6e73; font-size: 12.5px; }
+.iv-bar.none .iv-s, .iv-bar.none .iv-e { color: #a1a1a6; }
+.iv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.iv-col { border-radius: 8px; padding: 10px 12px; }
+.iv-col.ok { background: rgba(29,79,184,.06); } .iv-col.bad { background: rgba(179,38,30,.06); }
+.iv-col h4 { margin: 0 0 4px; }
+.iv-q { margin: 2px 0 0; padding-left: 20px; }
+.iv-overall { border-left: 3px solid var(--hl, #1f3f8f); padding: 6px 12px; background: rgba(127,127,127,.06); }
+@media (max-width: 700px) { .iv-bar { grid-template-columns: 1fr 60px 18px; } .iv-e { grid-column: 1 / -1; } .iv-two { grid-template-columns: 1fr; } }
 .rep-sum .o { display: grid; grid-template-columns: 18px minmax(0, 1fr); }
 .rep-sum .o::before { content: "○"; }
 .rep-sum .o b { margin-right: 6px; }
@@ -844,7 +872,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612102230"></script>
-<script src="app.js?v=202612102230"></script>
+<script src="shim.js?v=202612111800"></script>
+<script src="app.js?v=202612111800"></script>
 </body>
 </html>
