@@ -2207,7 +2207,7 @@ function liveItems(d) {
     const doc = /서류 확인/.test(tt), items = [];
     for (const raw of String(a.discuss || "").split("\n")) {
       const l = raw.replace(/^\s*(?:[-•·*]\s*)?/, "").trim();
-      if (!l || /^└|^볼 신호|^꼬리/.test(l)) continue;
+      if (!l || /^└|^볼 신호|^꼬리|^말하기|^넘어가기|^들을 것/.test(l)) continue;
       if (doc || /^Q\d/.test(l) || /^주장\s*[:：]/.test(l) || /[?？]\s*(\[[^\]]*\])?$/.test(l)) items.push(l.replace(/^Q\d+\s*/, "").replace(/^\[[^\]]*\]\s*/, ""));
     }
     if (!items.length && tt && !doc) items.push(tt);
