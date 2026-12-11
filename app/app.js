@@ -1620,6 +1620,10 @@ function normInterview(v) {
     values: CONSTANT_WAYS.map((w, i) => { const f = vals.find(x => x.no === i + 1) || (vals[i] && !vals[i].no ? vals[i] : {}); return { no: i + 1, name: w[0], score: f.score || 0, evidence: f.evidence || "" }; }),
     consistency: arr(v.consistency).map(x => ({ topic: str(o(x).topic), resume: str(o(x).resume), answer: str(o(x).answer), match: MATCH.includes(o(x).match) ? o(x).match : "확인 필요" })).filter(x => x.topic),
     form: normIvForm(o(v.form)),
+    calib: (() => { const cs = arr(v.calib).map(x => ({ no: Math.round(+o(x).no) || 0, score: Math.max(0, Math.min(5, Math.round(+o(x).score) || 0)), evidence: str(o(x).evidence) })); return CALIB.map((c, i) => { const f = cs.find(x => x.no === i + 1) || (cs[i] && !cs[i].no ? cs[i] : {}); return { no: i + 1, name: c[0], w: c[1], score: f.score || 0, evidence: f.evidence || "" }; }); })(),
+    star: arr(v.star).map(x => ({ claim: str(o(x).claim), s: str(o(x).s), t: str(o(x).t), a: str(o(x).a), r: str(o(x).r), own: ["본인 몫 명확", "불명확"].includes(o(x).own) ? o(x).own : "불명확", verdict: ["검증됨", "부분", "미검증"].includes(o(x).verdict) ? o(x).verdict : "미검증" })).filter(x => x.claim).slice(0, 4),
+    signals: arr(v.signals).map(x => ({ kind: o(x).kind === "light" ? "light" : "red", quote: str(o(x).quote), meaning: str(o(x).meaning) })).filter(x => x.quote).slice(0, 8),
+    asked: arr(v.asked).map(x => ({ q: str(o(x).q), status: ["답변함", "일부", "미질문"].includes(o(x).status) ? o(x).status : "미질문" })).filter(x => x.q).slice(0, 30),
     strengths: arr(v.strengths).map(String).filter(Boolean), concerns: arr(v.concerns).map(String).filter(Boolean), followups: arr(v.followups).map(String).filter(Boolean), overall: str(v.overall),
   };
 }
@@ -1718,6 +1722,24 @@ function interviewView(v, table) {
       h("div", { class: "iv-kpi" }, h("i", {}, "JD 요건 충족"), h("b", {}, v.jd.length ? `${met}/${v.jd.length}` : "-"), part ? h("small", {}, `부분 ${part}`) : null),
       h("div", { class: "iv-kpi" }, h("i", {}, "회사 핏 평균"), h("b", {}, sc.length ? avg.toFixed(1) : "-"), h("small", {}, `/5 · 근거 ${sc.length}/8`)),
       h("div", { class: "iv-kpi" }, h("i", {}, "이력서 불일치"), h("b", {}, String(v.consistency.filter(x => x.match === "불일치").length)), h("small", {}, `확인 필요 ${v.consistency.filter(x => x.match === "확인 필요").length}`)))));
+  if (v.calib && v.calib.some(x => x.score)) {
+    const cs = calibScore(v.calib), vk = { "합격 의견": "ok", "조건부": "mid", "불합격 의견": "bad", "판단 불가": "unk" };
+    box.append(h("h4", {}, "HR 캘리브레이션 6항목 (가중 총점)"), h("div", { class: "iv-cal-sum" },
+      h("b", {}, cs.total.toFixed(2)), h("span", {}, " / 5.0"), chip("판정 참고: " + cs.verdict, vk[cs.verdict]),
+      cs.low ? chip(`3점 미만 ${cs.low}개 — 가이드 기준 n 미정, 디브리핑 논의`, "bad") : null,
+      h("small", {}, cs.n < 6 ? ` N/A ${6 - cs.n}개 제외, 가중치 ${Math.round(cs.w * 100)}%로 다시 나눔` : "")),
+      h("div", { class: "iv-bars" }, ...v.calib.map(x => h("div", { class: "iv-bar" + (x.score ? "" : " none") },
+        h("span", { class: "iv-n" }, `${"①②③④⑤⑥"[x.no - 1]} ${x.name} ${Math.round(x.w * 100)}%`),
+        h("span", { class: "iv-track", title: x.score ? `${x.score}/5` : "N/A" }, h("span", { class: "iv-fill s" + x.score, style: `width:${x.score * 20}%` })),
+        h("span", { class: "iv-s" }, x.score ? String(x.score) : "N/A"),
+        h("span", { class: "iv-e" }, x.evidence ? rich(x.evidence) : "관찰 기회 없음")))),
+      h("p", { class: "note" }, "참고 · 채용 판단은 면접관이 합니다. 판정 규칙: 4.0 이상·미달 없음 → 합격 의견 / 3.2~4.0 → 조건부 / 3.2 미만 → 불합격 의견"));
+  }
+  if (v.star && v.star.length) { const sk = { "검증됨": "ok", "부분": "mid", "미검증": "bad" };
+    box.append(h("h4", {}, "STAR 검증 (핵심 경험)"), table(["경험", "상황·과제", "본인 행동", "결과", "판정"], v.star.map(x => h("tr", {}, h("td", {}, rich(x.claim)), h("td", {}, rich([x.s, x.t].filter(Boolean).join(" / ") || "-")), h("td", {}, rich(x.a || "-")), h("td", {}, rich(x.r || "-")), h("td", { class: "nw" }, chip(x.verdict, sk[x.verdict]), h("br"), h("small", { class: "iv-e" }, x.own)))))); }
+  if (v.signals && v.signals.length) box.append(h("h4", {}, "BEI 신호 (Red Flag · Light Signal)"), h("ul", { class: "iv-sig" }, ...v.signals.map(x => h("li", { class: x.kind }, chip(x.kind === "red" ? "Red" : "Light", x.kind === "red" ? "bad" : "ok"), " ", rich(x.quote), x.meaning ? h("span", { class: "iv-e" }, " · " + strip(x.meaning)) : null))));
+  if (v.asked && v.asked.length) { const ak = { "답변함": "ok", "일부": "mid", "미질문": "unk" }, done = v.asked.filter(x => x.status !== "미질문").length;
+    box.append(h("h4", {}, `준비 질문 체크 (${done}/${v.asked.length} 다룸)`), h("ul", { class: "iv-rf" }, ...v.asked.map(x => h("li", {}, chip(x.status, ak[x.status]), " ", rich(x.q))))); }
   if (v.jd.length) box.append(h("h4", {}, "JD 요건별 적합도"), table(["요건", "판정", "이력서 근거", "면접 근거"], v.jd.map(x => h("tr", {}, h("td", {}, rich(x.req)), h("td", { class: "nw" }, chip(x.fit, fitK[x.fit])), h("td", {}, rich(x.resume || "-")), h("td", {}, rich(x.answer || "-"))))));
   box.append(h("h4", {}, "회사 핏: 콘스탄트 일하는 방식 8원칙"), h("div", { class: "iv-bars" }, ...v.values.map(x => h("div", { class: "iv-bar" + (x.score ? "" : " none") },
     h("span", { class: "iv-n" }, `${x.no}. ${x.name}`),
@@ -1787,6 +1809,9 @@ function reportText(r, m) {
   if (r.checks.length) { L.push("", `${++no}. 확인 필요 사항`); r.checks.forEach(c => L.push(`  - ${strip(c.item)} (${c.type || "-"}, ${c.who})`)); }
   if (r.interview) { const v = r.interview; L.push("", `${++no}. 면접 평가 근거 (${strip(v.candidate)} · ${strip(v.role)})`);
     v.jd.forEach(x => L.push(`  - [JD ${x.fit}] ${strip(x.req)}`)); v.values.forEach(x => L.push(`  - [핏 ${x.score || "?"}/5] ${x.name}${x.evidence ? ": " + strip(x.evidence) : ""}`));
+    if (v.calib && v.calib.some(x => x.score)) { const cs = calibScore(v.calib); L.push(`  - [캘리브레이션] 가중 총점 ${cs.total.toFixed(2)}/5 · 판정 참고 ${cs.verdict}${cs.low ? ` · 3점 미만 ${cs.low}개` : ""}`); v.calib.forEach(x => L.push(`  - [${x.name} ${Math.round(x.w * 100)}%] ${x.score || "N/A"}${x.evidence ? ": " + strip(x.evidence) : ""}`)); }
+    (v.star || []).forEach(x => L.push(`  - [STAR ${x.verdict}] ${strip(x.claim)}${x.a ? " / 행동: " + strip(x.a) : ""}${x.r ? " / 결과: " + strip(x.r) : ""}`));
+    (v.signals || []).forEach(x => L.push(`  - [${x.kind === "red" ? "Red Flag" : "Light Signal"}] ${strip(x.quote)}`));
     v.followups.forEach(x => L.push("  - [확인 질문] " + strip(x))); }
   return L.join("\n");
 }
@@ -2102,6 +2127,22 @@ const CONSTANT_WAYS = [
 const CONSTANT_PERSONA = "일을 업으로 여기고 성장 수단으로 삼는 사람 · 스스로 정보를 찾고 모르면 묻고 바로 체화하는 문제해결력 · 모르는 것을 인정하고 자기 성공 경험에 매몰되지 않는 수용력 · 내 업무를 내가 리딩하는 책임감 · 빠른 성장 곡선";
 const COMPANY_CRITERIA = ["일을 성장 수단으로 인식하는가", "문제를 만나면 정보 탐색과 구조화를 먼저 하는가", "모르는 것을 인정하고 파고드는 태도가 있는가", "본인 업무에 대한 책임감과 오너십이 있는가", "학습 속도와 성장 곡선이 빠른가", "힘든 상황에서도 회사에 기여하려는 태도가 있는가"];
 const RED_FLAGS = ["결과 대비 본인 기여도 불분명", "실패 경험에서 책임 회피", "기준 없는 의사결정", "직무 외 이슈 무관심", "말과 행동의 불일치"];
+// HR 1차 인터뷰어 캘리브레이션(장효준님 가이드, 작성 중) — [이름, 가중치, 질문, 1점, 3점, 5점]
+const CALIB = [
+  ["직무 전문성", 0.25, "자신이 내린 업무적 판단의 근거와 선택하지 않은 대안과의 차이를 말했는가", "개념·도구 이름만 나열, 본인·팀 기여 구분 안 됨", "결정과 이유를 설명하고 대안 1개 이상 언급, 비교 기준은 모호", "대안을 비용·리스크·시간으로 비교하고 부작용까지 인지·대비"],
+  ["문제해결·문제정의", 0.25, "요구사항을 넘어 문제를 다시 규정했고 그 판단이 옳았음을 확인했는가", "지시받은 것을 수행한 사례만", "요구사항의 허점을 발견해 제안, 정성적 근거로 설명", "문제를 재정의하고 지표·실험·데이터로 검증, 틀렸을 가능성도 검토"],
+  ["학습 민첩성", 0.20, "새로 익힌 것으로 업무 방식을 바꿨거나 실패 후 무엇이 달라졌는가 (툴 사용 자체는 점수 아님)", "배운 것을 못 떠올리거나 실패 원인을 외부로 돌림", "새 지식을 적용해 봤고 실패 책임은 인정하나 변화가 태도 수준", "학습으로 산출물의 질을 바꾼 결과, 실패를 구조적 원인으로 분해해 장치 도입"],
+  ["자율성·오너십", 0.15, "지시 없이 스스로 판단해 움직이고 결과 책임을 자기 것으로 말했는가", "시킨 일만, 판단 지점마다 상사에게 위임", "범위 안에서 우선순위를 정해 실행하고 진행 상황 공유", "역할 밖 문제를 자발적으로 맡아 끝까지 책임, 실패 리스크까지 관리"],
+  ["협업·소통", 0.10, "대립했던 상대의 논리를 설득력 있게 재구성했는가, 일방적으로 규정했는가", "상대를 비합리·무능으로 규정하거나 회피만", "상대 논리를 요약하고 데이터·제3자 기준으로 합의점", "상대 관점을 재구성하고 자신이 틀린 지점을 특정, 관계·프로세스까지 개선"],
+  ["동기·비전 적합성", 0.05, "관심이 행동으로 드러났는가 (제품 사용, 사업 가설, 맞지 않을 지점 인식). 호감·열정은 근거 아님", "조사 흔적 없음, 공고 수준 일반론", "제품을 써봤거나 사업을 조사, 커리어 방향과 연결", "제품·사업에 대한 자기 가설·개선 의견, 우리 방식 중 어려울 지점을 솔직히 짚음"],
+];
+const BEI_SIGNALS = "Red Flag: 동료 기여 축소·'모두 내 성과', 피드백 준 사람 비난, 힘든 동료를 무능으로 낙인·피해자 강조, 부족한 점 인정 안 함·사소한 기술 문제로 치환, 존경하는 동료를 못 떠올림 / Light Signal: 동료 이름과 구체적 기여 언급, 피드백 정당성 인정과 구체적 변화, 상대 관점을 취함, 강점·약점을 구체적으로 인정, 'We'로 말함·실패를 솔직히 인정(주도성 부족으로 오해하지 말 것)";
+function calibScore(c) {
+  const on = (c || []).filter(x => x.score > 0), w = on.reduce((a, x) => a + x.w, 0);
+  const total = w ? on.reduce((a, x) => a + x.score * x.w, 0) / w : 0, low = on.filter(x => x.score < 3).length;
+  const verdict = !on.length ? "판단 불가" : total >= 4 && !low ? "합격 의견" : total >= 3.2 ? "조건부" : "불합격 의견";
+  return { total, low, n: on.length, w, verdict };
+}
 const isInterview = (m) => !!m && (m.mtype || "") === "면접";
 function interviewPrompt() {
   return `
@@ -2135,7 +2176,17 @@ ${CONSTANT_WAYS.map((w, i) => `  ${i + 1}. ${w[0]}: ${w[1]}`).join("\n")}
 ${COMPANY_CRITERIA.map((c, i) => `  ${i + 1}. ${c}`).join("\n")}
 - form.skills는 JD에서 뽑은 핵심 역량 3개(상: 즉시 투입 가능 / 중: 일부 가이드 필요 / 하: 상당한 교육 필요).
 - form.redFlags는 아래 5개를 순서대로 모두 넣는다: ${RED_FLAGS.map((x, i) => `${i + 1}. ${x}`).join(" / ")}
-- jd는 JD의 주요 요건을 5~10개로 나눈다. values는 8개 모두 넣는다(score 1~5, 근거 없으면 0). consistency는 경력·성과·이직 사유 등 3~6개.`;
+- jd는 JD의 주요 요건을 5~10개로 나눈다. values는 8개 모두 넣는다(score 1~5, 근거 없으면 0). consistency는 경력·성과·이직 사유 등 3~6개.
+- [HR 가이드] 이 면접은 행동 중심 구조화 인터뷰(BEI)다. 목적은 이력서상 행동·성과(STAR)가 사실인지 검증하는 것이다. 학교·회사 이름·재직 기간은 근거가 아니고, 후보자가 직접 한 행동과 결과만 근거다.
+- 회의의 '안건' 칸(안건 제목·논의 내용)은 면접관이 미리 준비한 질문과 메모다. 후보자 답변이 아니다. 답변은 녹음 대본에서만 찾는다. 출력의 agenda[].decision에는 그 안건(질문 묶음)에 대한 후보자 답변 핵심을 대본 근거로 한 줄 적고(다루지 않았으면 빈 문자열), agenda[].todos는 빈 배열로 둔다.
+- interview 안에 아래 4개 필드를 추가한다. 문자열은 각각 한 줄(60자 안팎)로 짧게 쓴다.
+"calib":[{"no":1,"score":0,"evidence":"그 점수의 근거가 된 행동·답변 한 줄"}]  ← 아래 6개 항목을 순서대로 모두. score 1~5(2·4는 인접 수준 사이), 관찰 기회가 없었으면 0(N/A). 추측 점수 금지, 근거 없는 점수 금지.
+${CALIB.map((c, i) => `  ${i + 1}. ${c[0]} (가중치 ${Math.round(c[1] * 100)}%): ${c[2]} — 1점: ${c[3]} / 3점: ${c[4]} / 5점: ${c[5]}`).join("\n")}
+"star":[{"claim":"검증한 핵심 경험(이력서 주장) 한 줄","s":"상황","t":"과제","a":"본인 행동","r":"결과(숫자)","own":"본인 몫 명확|불명확","verdict":"검증됨|부분|미검증"}]  ← 면접에서 다룬 핵심 경험 1~3개. 대본에 없는 칸은 빈 문자열.
+"signals":[{"kind":"red|light","quote":"대본 속 해당 발언 요약 한 줄","meaning":"왜 그 신호인지 한 줄"}]  ← 아래 기준에 해당하는 발언만 0~5개.
+  ${BEI_SIGNALS}
+"asked":[{"q":"준비 질문 요약 한 줄","status":"답변함|일부|미질문"}]  ← 안건 칸의 준비 질문 각각이 대본에서 실제로 다뤄졌는지. 안건 칸이 비었으면 빈 배열.
+- 판정(합격·불합격)은 쓰지 않는다. 가중 총점과 판정 참고는 앱이 계산한다.`;
 }
 const TYPE_RULES = {
   "일반 회의": { style: "report", brief: "안건별 논의 → 결정 → 할 일", rule: "안건별로 논의 → 결정 → 할 일 순으로 정리한다." },

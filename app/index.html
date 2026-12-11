@@ -167,6 +167,8 @@ svg { flex: none; }
 .iv-form { border-top: 1px solid var(--line, #e6e6e3); padding-top: 8px; }
 .iv-form summary { cursor: pointer; padding: 4px 0; }
 .iv-rf { list-style: none; padding: 0; margin: 0; } .iv-rf li::before { content: none; } .iv-rf li { padding-left: 0; } .iv-rf li.hit { color: #b3261e; font-weight: 600; }
+.iv-cal-sum { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; } .iv-cal-sum b { font-size: 22px; color: var(--hl, #1f3f8f); } .iv-cal-sum small { color: #8e8e93; font-size: 11.5px; }
+.iv-sig { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; } .iv-sig li::before { content: none; } .iv-sig li { padding-left: 0; font-size: 13px; }
 .iv-overall { border-left: 3px solid var(--hl, #1f3f8f); padding: 6px 12px; background: rgba(127,127,127,.06); }
 @media (max-width: 700px) { .iv-bar { grid-template-columns: 1fr 60px 18px; } .iv-e { grid-column: 1 / -1; } .iv-two { grid-template-columns: 1fr; } }
 .rep-sum .o { display: grid; grid-template-columns: 18px minmax(0, 1fr); }
@@ -875,7 +877,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612111830"></script>
-<script src="app.js?v=202612111830"></script>
+<script src="shim.js?v=202612111900"></script>
+<script src="app.js?v=202612111900"></script>
 </body>
 </html>

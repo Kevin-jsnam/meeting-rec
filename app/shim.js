@@ -330,7 +330,7 @@ async function gem(input, opts = {}, json = false) {
     : (input || []).map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
   if (opts.images && opts.images.length) { const last = contents[contents.length - 1]; for (const im of opts.images.slice(0, 8)) { try { last.parts.push({ inlineData: { mimeType: im.type || "image/png", data: await b64(im) } }); } catch {} } }
   const tier = opts.modelTier === "complex" ? "org" : "quick", pro = tier === "org";
-  const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: pro ? 32768 : 8192, thinkingConfig: { thinkingBudget: 0 } };
+  const gc = { temperature: json ? 0.2 : 0.4, maxOutputTokens: pro ? 32768 : json ? 24576 : 8192, thinkingConfig: { thinkingBudget: 0 } };
   if (json) gc.responseMimeType = "application/json";
   let r, j;
   try {
