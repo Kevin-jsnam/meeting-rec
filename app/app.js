@@ -2563,7 +2563,7 @@ function parseCareer(t) {
     const l = raw.trim(); if (!l) continue;
     const m = l.match(/^(?:\d+[.)]\s*)(.+?)\s*\((\d{4})\.(\d{1,2})\s*[~∼\-–]\s*(?:(\d{4})\.(\d{1,2})|현재|재직)/);
     if (m) {
-      const a = +m[2] * 12 + (+m[3] - 1), b = m[4] ? +m[4] * 12 + (+m[5] - 1) : nowM;
+      const a = +m[2] * 12 + (+m[3] - 1), b = m[4] ? +m[4] * 12 + +m[5] : nowM + 1; // 끝난 달까지 포함
       const nm = m[1].replace(/\(주\)|㈜/g, "").replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/\s+/g, " ").trim();
       cur = { name: nm.split(" ")[0], role: nm.split(" ").slice(1).join(" "), a, b: Math.max(a + 1, b), cur: !m[4], nums: 0 };
       rows.push(cur); if (/[0-9][0-9,.]*\s*(%|%p|억|만|명|곳|배)/.test(l.slice(m[0].length))) cur.nums++; continue;
