@@ -2599,7 +2599,7 @@ function careerViz(t) {
   const leg = h("div", { class: "cv-leg" }, h("span", {}, h("i", { class: "l-bar" }), "재직"), h("span", {}, h("i", { class: "l-short" }), "1년 반 미만"), h("span", {}, h("i", { class: "l-gap" }), "3개월 이상 공백"), h("span", {}, "오른쪽: 성과 숫자(%·억·명) 적힌 줄 수"));
   return h("div", { class: "cv" }, sum, h("div", { class: "cv-grid" }, ...lines, axis), leg);
 }
-const IVPAL = ["#9fb2d9", "#6f8cc7", "#1f3f8f", "#3f5fae", "#b3261e", "#d0742a", "#2f7d4f", "#8e8e93"];
+const IVPAL = ["#1f3f8f"];
 function ivSegs(d) {
   let k = 0; const out = [];
   arr(d.agenda).forEach((a, i) => { const m = str(a.title).match(/\((\d+)\s*분\)/); if (!m) return;
@@ -2631,35 +2631,21 @@ function ivDocViz(t) {
   if (rows.length < 2) return null;
   const order = { path: 0, ok: 1, claim: 2, lead: 3, risk: 4 }; rows.sort((x, y) => order[x.k] - order[y.k]);
   
-  return h("div", { class: "ivdoc-v" }, ...rows.map(r => h("div", { class: "ivd-row " + r.k },
-    h("div", { class: "ivd-lab" }, r.lab === "주의" ? "리스크" : r.lab),
-    r.k === "path" ? h("div", { class: "ivd-path" }, ...r.items.flatMap((x, j) => j ? [h("span", { class: "ivd-arr" }, "←"), h("span", { class: "ivd-chip" }, x)] : [h("span", { class: "ivd-chip now" }, x)]))
-      : h("div", { class: "ivd-items" }, ...r.items.map(x => h("span", { class: "ivd-it" }, x))))));
+  return h("table", { class: "ivg" }, h("colgroup", {}, h("col", { class: "g1" }), h("col", {})), h("tbody", {}, ...rows.map(r => h("tr", { class: "k-" + r.k },
+    h("th", {}, r.lab === "주의" ? "리스크" : r.lab),
+    h("td", {}, r.k === "path" ? h("span", {}, ...r.items.flatMap((x, j) => j ? [h("span", { class: "ivg-arr" }, " ← "), x] : [h("b", {}, x)])) : (r.items.length > 1 ? h("ul", {}, ...r.items.map(x => h("li", {}, x))) : r.items[0]))))));
 }
 // JD 한 장: 회사·포지션·KPI / 역할 구조 / 역량·조건 / 인재상 / 온보딩 / 동기부여
 function jdViz(t) {
   const secs = parseJd(t); if (secs.length < 4) return null;
-  const pick = (re) => { const i = secs.findIndex(x => re.test(x.title)); return i < 0 ? null : secs.splice(i, 1)[0]; };
-  const co = pick(/회사/), pos = pick(/포지션/), kpi = pick(/KPI|성과 지표/i), role = pick(/역할/), skill = pick(/역량/), req = pick(/필수|선호|자격/), fit = pick(/^잘 맞는|맞는 인재$/), unfit = pick(/안 맞는|비선호/), onb = pick(/온보딩|입사 후/), mot = pick(/동기/);
-  const lv = (it) => { const m = it.match(/^([^:：]{1,14})[:：]\s*(.+)$/); return m ? { l: m[1], v: m[2].split(/\s*,\s*/) } : { l: "", v: [it] }; };
-  const chips = (v, c = "") => h("div", { class: "jdv-chips" }, ...v.map(x => h("span", { class: "jdv-chip " + c }, x)));
-  const card = (x, cls, body) => x ? h("div", { class: "jdv-card " + cls }, h("h5", {}, x.title), body) : null;
-  const hero = h("div", { class: "jdv-hero" },
-    co ? h("div", { class: "jdv-h co" }, h("small", {}, "회사"), h("b", {}, co.items[0]), co.items.length > 1 ? h("p", {}, co.items.slice(1).join(" · ")) : null) : null,
-    pos ? h("div", { class: "jdv-h pos" }, h("small", {}, "포지션"), h("b", {}, pos.items[0]), pos.items.length > 1 ? h("p", {}, pos.items.slice(1).join(" · ")) : null) : null,
-    kpi ? h("div", { class: "jdv-h kpi" }, h("small", {}, "핵심 KPI"), h("b", {}, kpi.items[0]), kpi.items.length > 1 ? h("p", {}, kpi.items.slice(1).join(" · ")) : null) : null);
-  const roleV = role ? h("div", { class: "jdv-sec" }, h("h5", {}, role.title), h("div", { class: "jdv-role" }, ...role.items.flatMap((it, j) => { const x = lv(it);
-    const box = h("div", { class: "jdv-rbox r" + j }, h("small", {}, x.l || "역할"), chips(x.v)); return j ? [h("span", { class: "jdv-arr" }, "›"), box] : [box]; }))) : null;
-  const skillV = card(skill, "skill", h("ul", { class: "jdv-check" }, ...skill ? skill.items.map(i => h("li", {}, i)) : []));
-  const reqV = card(req, "req", h("div", {}, ...(req ? req.items.map(it => { const x = lv(it); return h("div", { class: "jdv-req" }, x.l ? h("span", { class: "jdv-tag " + (/필수/.test(x.l) ? "must" : "nice") }, x.l) : null, h("ul", {}, ...x.v.map(v => h("li", {}, v)))); }) : [])));
-  const fitV = (fit || unfit) ? h("div", { class: "jdv-fit" },
-    fit ? h("div", { class: "jdv-card ok" }, h("h5", {}, "✓ " + fit.title), h("ul", {}, ...fit.items.map(i => h("li", {}, i)))) : null,
-    unfit ? h("div", { class: "jdv-card no" }, h("h5", {}, "✕ " + unfit.title), h("ul", {}, ...unfit.items.map(i => h("li", {}, i)))) : null) : null;
-  const onbV = onb ? h("div", { class: "jdv-sec" }, h("h5", {}, onb.title), h("div", { class: "jdv-tl" }, ...onb.items.map(it => { const x = lv(it);
-    return h("div", { class: "jdv-ms" }, h("span", { class: "jdv-dot" }), h("b", {}, x.l || ""), h("ul", {}, ...x.v.map(v => h("li", {}, v)))); }))) : null;
-  const motV = mot ? h("div", { class: "jdv-sec jdv-mot" }, h("h5", {}, mot.title), ...mot.items.map(it => { const x = lv(it); const neg = /지양|안 맞|비선호/.test(x.l); return h("div", { class: "jdv-req" }, x.l ? h("span", { class: "jdv-tag " + (neg ? "neg" : "pos") }, x.l) : null, chips(x.v, neg ? "neg" : "pos")); })) : null;
-  const rest = secs.length ? h("div", { class: "jd-cards" }, ...secs.map(x => h("div", { class: "jd-card " + jdKind(x.title) }, h("h5", {}, x.title), chips(x.items)))) : null;
-  return h("div", { class: "jdv" }, hero, roleV, h("div", { class: "jdv-two" }, skillV, reqV), fitV, h("div", { class: "jdv-two" }, onbV, motV), rest);
+  const ORDER = [/회사/, /포지션/, /KPI/i, /역할/, /역량/, /필수|선호|자격/, /^잘 맞는/, /안 맞는|비선호/, /온보딩|입사 후/, /동기/];
+  const rank = (x) => { const i = ORDER.findIndex(re => re.test(x.title)); return i < 0 ? 99 : i; };
+  const lv = (it) => { const m = it.match(/^([^:：]{1,14})[:：]\s*(.+)$/); return m ? [h("b", { class: "ivg-l" }, m[1]), " " + m[2]] : [it]; };
+  const body = (x) => { const k = rank(x);
+    if (k <= 2) return [h("b", { class: k === 2 ? "red" : "" }, x.items[0]), x.items.length > 1 ? h("div", { class: "ivg-sub" }, x.items.slice(1).join(" · ")) : null];
+    return [x.items.length > 1 ? h("ul", {}, ...x.items.map(i => h("li", {}, ...lv(i)))) : h("span", {}, ...lv(x.items[0]))]; };
+  return h("table", { class: "ivg" }, h("colgroup", {}, h("col", { class: "g1" }), h("col", {})),
+    h("tbody", {}, ...secs.slice().sort((p, q) => rank(p) - rank(q)).map(x => h("tr", { class: /안 맞는|비선호/.test(x.title) ? "k-risk" : "" }, h("th", {}, x.title), h("td", {}, ...body(x))))));
 }
 // 면접: 라운드HR 이력서·포트폴리오 열기 버튼, 확인할 부분 캡처 (12/14)
 function ivOpenDoc() {
@@ -2715,9 +2701,35 @@ function ivRefsBox(ro) {
 // 면접 대본 읽기 화면: 질문마다 답변 메모, 영역 끝에 추가 질문 (12/14)
 const ivInl = (t) => { const out = []; String(t).replace(/==/g, "").split(/(\*\*[^*]+\*\*|\*[^*]+\*)/).forEach(x => { if (!x) return; if (/^\*\*.+\*\*$/.test(x)) out.push(h("b", {}, x.slice(2, -2))); else if (/^\*.+\*$/.test(x)) out.push(h("i", {}, x.slice(1, -1))); else out.push(x); }); return out; };
 const ivGrow = (el) => { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; };
+// 메모 칸 자동 기호 (노션식): "- "→"• ", "->"→"→", "[] "→"☐ ", 목록에서 Enter면 다음 기호, 빈 기호 줄에서 Enter면 목록 끝 (12/14)
+const IV_AUTO = [[/(^|\n)([ \t]*)[-*] $/, "$1$2• "], [/(^|\n)([ \t]*)\[\s?\] $/, "$1$2☐ "], [/(^|\n)([ \t]*)\[[xX]\] $/, "$1$2☑ "], [/->$/, "→"], [/<-$/, "←"], [/=>$/, "⇒"], [/(^|\n)([ \t]*)> $/, "$1$2▸ "], [/\(v\)$/, "✓"]];
+function ivAuto(ta, after) {
+  ta.addEventListener("input", (e) => {
+    if (e.isComposing || ta.selectionStart !== ta.selectionEnd) return;
+    const pos = ta.selectionStart, head = ta.value.slice(0, pos);
+    for (const [re, rep] of IV_AUTO) { if (re.test(head)) { const nh = head.replace(re, rep); ta.value = nh + ta.value.slice(pos); ta.setSelectionRange(nh.length, nh.length); after(); return; } }
+  });
+  ta.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    const pos = ta.selectionStart, v = ta.value, ls = v.lastIndexOf("\n", pos - 1) + 1, line = v.slice(ls, pos);
+    if (e.key === "Tab" && /^\s*(•|☐|☑|▸|\d+\.)\s/.test(line)) { e.preventDefault(); const ins = e.shiftKey ? null : "  "; if (ins) { ta.value = v.slice(0, ls) + ins + v.slice(ls); ta.setSelectionRange(pos + 2, pos + 2); } else if (/^ {2}/.test(line)) { ta.value = v.slice(0, ls) + v.slice(ls + 2); ta.setSelectionRange(pos - 2, pos - 2); } after(); return; }
+    if (e.key !== "Enter" || e.shiftKey) return;
+    const m = line.match(/^(\s*)(•|☐|☑|▸|(\d+)\.)\s(.*)$/); if (!m) return;
+    e.preventDefault();
+    if (!m[4].trim()) { ta.value = v.slice(0, ls) + v.slice(pos); ta.setSelectionRange(ls, ls); after(); return; }
+    const nx = m[3] ? (+m[3] + 1) + "." : (m[2] === "☑" ? "☐" : m[2]), ins = "\n" + m[1] + nx + " ";
+    ta.value = v.slice(0, pos) + ins + v.slice(pos); ta.setSelectionRange(pos + ins.length, pos + ins.length); after();
+  });
+  // ☐/☑ 누르면 토글
+  ta.addEventListener("click", () => { const pos = ta.selectionStart, v = ta.value, ch = v[pos] === "☐" || v[pos] === "☑" ? pos : (v[pos - 1] === "☐" || v[pos - 1] === "☑" ? pos - 1 : -1);
+    if (ch < 0) return; const ls = v.lastIndexOf("\n", ch - 1) + 1; if (!/^\s*$/.test(v.slice(ls, ch))) return;
+    ta.value = v.slice(0, ch) + (v[ch] === "☐" ? "☑" : "☐") + v.slice(ch + 1); ta.setSelectionRange(pos, pos); after(); });
+}
 function ivMemo(val, ph, label, fn, ro, cls) {
   const ta = h("textarea", { class: "ivs-memo " + (cls || ""), rows: 1, placeholder: ph, "aria-label": label, disabled: ro, oninput: (e) => { ivGrow(e.target); fn(e.target.value); schedMeeting(); if (M.dom.state) M.dom.state.textContent = "편집 중…"; } });
-  ta.value = val || ""; requestAnimationFrame(() => ivGrow(ta)); return ta;
+  ta.value = val || ""; requestAnimationFrame(() => ivGrow(ta));
+  if (!ro) ivAuto(ta, () => { ivGrow(ta); fn(ta.value); schedMeeting(); });
+  return ta;
 }
 function ivScript(a, ro) {
   a.ans = (a.ans && typeof a.ans === "object") ? a.ans : {};
@@ -2741,7 +2753,7 @@ function ivScript(a, ro) {
     const tr = h("tr", { class: "ivt-q" + (a.ans[x.k] ? " has" : "") },
       h("td", { class: "ivt-n" }, h("span", { class: "ivs-qn" }, "Q" + x.n)),
       h("td", { class: "ivt-qc" }, h("div", { class: "ivs-qt" }, ...ivInl(x.txt)), subs.length ? h("div", { class: "ivs-subs" }, ...subs) : null),
-      h("td", { class: "ivt-m" }, ivMemo(a.ans[x.k], "답변 메모", `Q${x.n} 답변 메모`, v => { if (v.trim()) a.ans[x.k] = v; else delete a.ans[x.k]; tr.classList.toggle("has", !!v.trim()); }, ro)));
+      h("td", { class: "ivt-m" }, ivMemo(a.ans[x.k], "답변 메모 · - 누르면 •, -> 누르면 →", `Q${x.n} 답변 메모`, v => { if (v.trim()) a.ans[x.k] = v; else delete a.ans[x.k]; tr.classList.toggle("has", !!v.trim()); }, ro)));
     return tr;
   });
   return h("table", { class: "ivt" },
