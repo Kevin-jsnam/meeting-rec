@@ -2732,20 +2732,24 @@ function ivScript(a, ro) {
     q = null; out.push({ say: l.replace(/^>\s?/, ""), quote: /^>/.test(l) });
   }
   const qn = out.filter(x => x.txt).length; if (!qn) return null;
-  const nodes = out.map(x => {
-    if (x.say != null) return h("p", { class: "ivs-say" + (x.quote ? "" : " plain") }, ...ivInl(x.say));
+  const rows = out.map(x => {
+    if (x.say != null) return h("tr", { class: "ivt-say" }, h("td", { class: "ivt-n" }, "말하기"), h("td", { colspan: 2 }, ...ivInl(x.say)));
     const subs = x.subs.map(sl => { const hint = sl.match(/^\*?\s*(들을 것|볼 신호)\s*[:：]\s*(.+?)\*?$/);
       if (hint) return h("div", { class: "ivs-hint" }, h("span", {}, "들을 것"), h("span", {}, ...ivInl(hint[2])));
       const lm = sl.match(/^([^:：]{1,6})[:：]\s*(.+)$/);
-      return h("div", { class: "ivs-sub" }, lm ? h("span", { class: "ivs-sl" }, lm[1]) : h("span", { class: "ivs-sl" }, "↳"), h("span", {}, ...ivInl(lm ? lm[2] : sl))); });
-    return h("div", { class: "ivs-q" + (a.ans[x.k] ? " has" : "") },
-      h("div", { class: "ivs-qh" }, h("span", { class: "ivs-qn" }, "Q" + x.n), h("span", { class: "ivs-qt" }, ...ivInl(x.txt))),
-      subs.length ? h("div", { class: "ivs-subs" }, ...subs) : null,
-      ivMemo(a.ans[x.k], "답변 메모 — 들은 내용, 숫자, 느낌", `Q${x.n} 답변 메모`, v => { if (v.trim()) a.ans[x.k] = v; else delete a.ans[x.k]; }, ro));
+      return h("div", { class: "ivs-sub" }, h("span", { class: "ivs-sl" }, lm ? lm[1] : "↳"), h("span", {}, ...ivInl(lm ? lm[2] : sl))); });
+    const tr = h("tr", { class: "ivt-q" + (a.ans[x.k] ? " has" : "") },
+      h("td", { class: "ivt-n" }, h("span", { class: "ivs-qn" }, "Q" + x.n)),
+      h("td", { class: "ivt-qc" }, h("div", { class: "ivs-qt" }, ...ivInl(x.txt)), subs.length ? h("div", { class: "ivs-subs" }, ...subs) : null),
+      h("td", { class: "ivt-m" }, ivMemo(a.ans[x.k], "답변 메모", `Q${x.n} 답변 메모`, v => { if (v.trim()) a.ans[x.k] = v; else delete a.ans[x.k]; tr.classList.toggle("has", !!v.trim()); }, ro)));
+    return tr;
   });
-  return h("div", { class: "ivs" }, ...nodes,
-    h("div", { class: "ivs-extra" }, h("div", { class: "ivs-xh" }, "＋ 이 영역에서 추가로 물어본 것"),
-      ivMemo(a.extra, "추가 질문과 답 — 줄마다 하나씩 (예: Q. 그때 예산은? → 월 2천)", "추가 질문 메모", v => { a.extra = v; }, ro, "x")));
+  return h("table", { class: "ivt" },
+    h("colgroup", {}, h("col", { class: "c1" }), h("col", { class: "c2" }), h("col", { class: "c3" })),
+    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "질문 · 꼬리 질문"), h("th", {}, "답변 메모"))),
+    h("tbody", {}, ...rows,
+      h("tr", { class: "ivt-x" }, h("td", { class: "ivt-n" }, "＋"), h("td", { class: "ivt-qc" }, h("div", { class: "ivs-qt" }, "추가로 물어본 것"), h("div", { class: "ivs-sub" }, h("span", {}, "대본에 없는 질문을 줄마다 하나씩"))),
+        h("td", { class: "ivt-m" }, ivMemo(a.extra, "Q. 그때 예산은? → 월 2천", "추가 질문 메모", v => { a.extra = v; }, ro, "x")))));
 }
 function agendaBlock(a, i, ro) {
   const d = M.data;
