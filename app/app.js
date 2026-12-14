@@ -2741,13 +2741,17 @@ function ivScript(a, ro) {
     if (qm) { const txt = qm[2], k = lvKey(txt);
       q = { n: qm[1], txt, k, subs: [] }; out.push(q); continue; }
     if (q && (ind || /^[-•]\s/.test(l)) && !/^>/.test(l)) { q.subs.push(l.replace(/^[-•·]\s*/, "")); continue; }
+    if (!q && ind) { out.push({ note: l.replace(/^[-•·]\s*/, "").replace(/^\*\(?|\)?\*$/g, "") }); continue; }
     q = null; out.push({ say: l.replace(/^>\s?/, ""), quote: /^>/.test(l) });
   }
   const qn = out.filter(x => x.txt).length; if (!qn) return null;
   const rows = out.map(x => {
+    if (x.note != null) return h("tr", { class: "ivt-note" }, h("td", { class: "ivt-n" }, "참고"), h("td", { colspan: 2 }, x.note));
     if (x.say != null) return h("tr", { class: "ivt-say" }, h("td", { class: "ivt-n" }, "말하기"), h("td", { colspan: 2 }, ...ivInl(x.say)));
     const subs = x.subs.map(sl => { const hint = sl.match(/^\*?\s*(들을 것|볼 신호)\s*[:：]\s*(.+?)\*?$/);
-      if (hint) return h("div", { class: "ivs-hint" }, h("span", {}, "들을 것"), h("span", {}, ...ivInl(hint[2])));
+      if (hint) { const parts = hint[2].split(/\s+\/\s+/), sig = parts.map(p => { const g = /🟢/.test(p), r = /🔴/.test(p); return { g, r, t: p.replace(/🟢|🔴/g, "").trim() }; });
+        if (sig.some(x => x.g || x.r)) return h("div", { class: "ivs-hints" }, ...sig.map(x => h("div", { class: "ivs-hint " + (x.r ? "bad" : x.g ? "good" : "") }, h("span", {}, x.r ? "주의" : x.g ? "좋은 신호" : "들을 것"), h("span", {}, ...ivInl(x.t)))));
+        return h("div", { class: "ivs-hint" }, h("span", {}, "들을 것"), h("span", {}, ...ivInl(hint[2].replace(/🟢|🔴/g, "")))); }
       const lm = sl.match(/^([^:：]{1,6})[:：]\s*(.+)$/);
       return h("div", { class: "ivs-sub" }, h("span", { class: "ivs-sl" }, lm ? lm[1] : "↳"), h("span", {}, ...ivInl(lm ? lm[2] : sl))); });
     const tr = h("tr", { class: "ivt-q" + (a.ans[x.k] ? " has" : "") },
