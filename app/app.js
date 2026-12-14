@@ -2265,36 +2265,47 @@ async function lvSuggest(d, btn, list, add) {
     const qs = String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).map(m => `  Q${m[1]}. ${m[2]}${a.ans && a.ans[lvKey(m[2])] ? "\n    → 메모: " + a.ans[lvKey(m[2])].trim().replace(/\n/g, " / ") : ""}`);
     const xq = arr(a.xq).filter(x => x.q.trim()).map(x => `  추가 Q. ${x.q}${x.m.trim() ? "\n    → 메모: " + x.m.trim().replace(/\n/g, " / ") : ""}`);
     return `[영역 ${x.i}] ${ivShortT(a.title)}\n${qs.concat(xq).join("\n")}`; }).join("\n");
-  const tx = ((M.tx || "").slice(-5000) + " " + (LV.partial || "")).trim();
+  const tx = ((M.tx || "").slice(-5000) + " " + (LV.partial || "")).trim(), ok0 = new Set(segs.map(x => x.i));
   if (tx.length < 80 && !/→ 메모:/.test(blocks)) { list.replaceChildren(h("p", { class: "note" }, "아직 답변이 없습니다. 녹음을 켜거나 답변 메모를 적으면, 그 답을 파고드는 질문을 추천합니다. (시작 전에 물을 질문은 대본에 있어야 합니다)")); return; }
   btn.disabled = true; btn.textContent = "뽑는 중…";
   try {
-    const j = await sample.json(`너는 채용 면접관을 돕는다. 지금 면접 중이다. 후보자가 방금까지 한 답을 보고, 면접관이 이어서 물으면 좋을 꼬리 질문을 최대 5개 추천한다. 답이 적으면 적게 내도 된다.
-포지션: ${str(d.title)}
+    const curA = d.agenda[M.sel] && ok0.has(M.sel) ? ivShortT(d.agenda[M.sel].title) : "";
+    const j = await sample.json(`너는 경력 20년 차 헤드헌터 겸 면접관이다. 지금 [${str(d.title)}] 면접이 진행 중이고, 옆에 앉은 면접관에게 '지금 바로 이어서 던질 꼬리 질문'을 쪽지로 건넨다.
+${curA ? "지금 진행 중인 영역: " + curA + "\n" : ""}
+[JD 요약 재료]
+${(d.jd || "(없음)").slice(0, 2500)}
 
-[JD]
-${(d.jd || "(없음)").slice(0, 3500)}
+[이력서 재료]
+${(d.resume || "(없음)").slice(0, 3500)}
 
-[이력서]
-${(d.resume || "(없음)").slice(0, 4500)}
-
-[면접 대본 영역별 준비 질문과 면접관 답변 메모]
+[영역별 준비 질문과 면접관 답변 메모 — 메모가 후보자가 실제로 한 답]
 ${blocks}
 
 [최근 대화 받아쓰기 — 끝이 가장 최근]
 ${tx || "(받아쓰기 없음)"}
 
-규칙
-- 모든 질문은 후보자가 이 면접에서 실제로 한 답(메모·받아쓰기)에서 출발한다. 답을 인용·요약해 이어 묻는 꼬리 질문만. 답과 상관없이 JD·이력서만 보고 만들 수 있는 질문은 내지 않는다(그건 준비 대본 몫).
-- 파는 곳: 본인 역할과 팀 기여 구분, 숫자의 근거·기준, 판단 이유와 버린 대안, 실패와 배운 것, 답이 이력서·JD 요건과 어긋나거나 비어 있는 곳.
-- why에는 어느 답에서 나온 질문인지 적는다.
-- 준비 질문·이미 한 질문과 겹치지 않게. 면접관이 그대로 읽을 존댓말 한 문장, 80자 안.
+만드는 방법 (순서대로 생각하고, 결과만 JSON으로)
+1. 후보자의 최근 답(메모·받아쓰기 끝부분 우선)에서 '검증 안 된 주장'을 골라낸다: 큰 숫자, "제가 했다", "성공했다", 이력서와 다른 말, 얼버무린 부분.
+2. 주장마다 진짜 본인이 한 일인지 가르는 질문을 하나씩 만든다. 쓰는 기술:
+   - 숫자 해부: "28억 중 본인 결정으로 늘어난 몫은 얼마로 보세요?" / 기준선·기간·비교 대상
+   - 본인 몫 분리: "그때 팀장님이 아니라 본인이 직접 정한 건 뭐였어요?"
+   - 갈림길: "다른 선택지는 뭐가 있었고 왜 버렸어요?"
+   - 반대 증거: "그 방식이 안 먹힌 채널은 어디였어요?"
+   - 재현: "리필드에서 똑같이 하면 첫 달에 뭐부터 하시겠어요?"(과거 사례를 들은 뒤에만)
+3. 후보자의 말을 짧게 인용해 시작한다. 예: "아까 '메인 구좌를 직접 따냈다'고 하셨는데, …"
+
+질문 문장 규칙
+- 말로 바로 읽는 한국어 존댓말, 한 번에 하나만 묻는다(‘~와 ~를’ 두 개 묶기 금지), 60자 안.
+- "구체적으로 말씀해 주세요", "어떻게 생각하세요", "본인의 강점은" 같은 일반 질문 금지.
+- 준비 질문·이미 한 추가 질문과 같은 내용 금지.
+- 브랜드 마케팅 역량은 이 포지션 평가 대상이 아니므로 묻지 않는다.
 - 나이·성별·결혼·가족·건강·출신 등 직무와 무관한 개인 정보는 묻지 않는다.
-- area는 위 [영역 n]의 n 중 가장 맞는 것. 급한 순서(지금 바로 물을 것부터)로.
-- JSON만: {"qs":[{"q":"질문","why":"근거 25자 안","area":n}]}`, { modelTier: "default", cache: false });
+- 답이 적어 근거가 약하면 2개만 내도 된다. 억지로 채우지 않는다.
+
+JSON만: {"qs":[{"q":"질문","why":"어느 답의 어떤 빈 곳인지 30자 안","listen":"좋은 답이면 들릴 것 20자 안","area":n}]}  — area는 [영역 n]의 n, 지금 영역 우선, 급한 순서로 최대 4개.`, { modelTier: "default", cache: false });
     const ok = new Set(segs.map(x => x.i)), qs = arr(j && j.qs).filter(x => x && x.q).slice(0, 8);
     list.replaceChildren(...(qs.length ? qs.map(x => { const ai = ok.has(+x.area) ? +x.area : null;
-      return h("div", { class: "lvq-s" }, h("div", {}, h("div", { class: "lvq-q" }, str(x.q)), h("div", { class: "lvq-w" }, [ai != null ? ivShortT(d.agenda[ai].title) : "", str(x.why || "")].filter(Boolean).join(" · "))),
+      return h("div", { class: "lvq-s" }, h("div", {}, h("div", { class: "lvq-q" }, str(x.q)), h("div", { class: "lvq-w" }, [ai != null ? ivShortT(d.agenda[ai].title) : "", str(x.why || "")].filter(Boolean).join(" · ")), x.listen ? h("div", { class: "lvq-w" }, "좋은 답: " + str(x.listen)) : null),
         h("button", { type: "button", title: "이 질문을 해당 영역 표에 넣고 답변 메모 칸을 만듭니다", onclick: (e) => { add(str(x.q), ai); e.currentTarget.textContent = "넣음"; e.currentTarget.disabled = true; } }, "물어봄")); })
       : [h("p", { class: "note" }, "뽑힌 질문이 없습니다.")]));
   } catch (e) { list.replaceChildren(h("p", { class: "note" }, e && e.code === "not_granted" ? "AI 사용 권한이 꺼져 있습니다." : "지금은 뽑지 못했습니다. 잠시 뒤 다시 눌러 주세요.")); }
