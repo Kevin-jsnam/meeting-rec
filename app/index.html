@@ -857,11 +857,16 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .ivdoc { display: flex; gap: 8px; align-items: center; margin: 4px 0 2px; }
 .ivdoc-b { flex: none; height: 34px; padding: 0 14px; border-radius: 8px; border: 0; background: #1f3f8f; color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
 .ivdoc-in { flex: 1; min-width: 0; height: 34px; border: 1px solid var(--sep, #e6e6e3); border-radius: 8px; padding: 0 10px; font-size: 13px; color: var(--fg2, #555); background: transparent; }
-.ivref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 8px 0; }
-.ivref { margin: 0; border: 1px solid var(--sep, #e6e6e3); border-radius: 10px; overflow: hidden; background: #fff; }
-.ivref img { display: block; width: 100%; max-height: 220px; object-fit: cover; object-position: top; cursor: zoom-in; }
-.ivref figcaption { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--sep, #e6e6e3); }
-.ivref figcaption input { flex: 1; min-width: 0; border: 0; font-size: 13px; background: transparent; }
+.ivref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 14px; margin: 10px 0; }
+.ivref { margin: 0; border: 1px solid var(--sep, #e6e6e3); border-left: 4px solid #1f3f8f; border-radius: 10px; overflow: hidden; background: #fff; box-shadow: 0 1px 3px rgba(20,30,60,.06); }
+.ivref figcaption { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px 8px; background: #f6f8fc; border-bottom: 1px solid var(--sep, #e6e6e3); }
+.ivref-no { flex: none; width: 24px; height: 24px; border-radius: 50%; background: #1f3f8f; color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.ivref-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ivref-t { border: 0; background: transparent; font-size: 14.5px; font-weight: 700; color: #1a1a1a; padding: 2px 0; }
+.ivref-n { border: 0; background: transparent; font: inherit; font-size: 13px; line-height: 1.5; color: #b3261e; resize: none; overflow: hidden; padding: 0; }
+.ivref-n::placeholder, .ivref-t::placeholder { color: #9aa0a6; font-weight: 400; }
+.ivref-im { padding: 8px; background: #fff; }
+.ivref img { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; object-position: top left; cursor: zoom-in; border-radius: 4px; }
 .ivzoom { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; }
 .ivzoom img { max-width: 100%; max-height: 100%; border-radius: 8px; background: #fff; }
 </style>
@@ -908,7 +913,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612141200"></script>
-<script src="app.js?v=202612141200"></script>
+<script src="shim.js?v=202612141300"></script>
+<script src="app.js?v=202612141300"></script>
 </body>
 </html>

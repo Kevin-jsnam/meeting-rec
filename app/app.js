@@ -2582,14 +2582,20 @@ function ivRefsBox(ro) {
   if (!refIn) { refIn = h("input", { type: "file", accept: "image/*", multiple: true, class: "ivref-in", "aria-label": "확인할 부분 캡처 넣기", style: "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none",
     onchange: async () => { const fs = [...refIn.files]; refIn.value = ""; for (const f of fs) await ivAddRef(f); } }); document.body.append(refIn); }
   const items = d.refs.map((r, k) => {
-    const img = h("img", { alt: r.cap || "캡처", onclick: () => ivZoom(img.src) }); photoSrc({ src: "db:" + r.pid }, img);
-    return h("figure", { class: "ivref" }, img,
-      h("figcaption", {}, h("input", { type: "text", value: r.cap, placeholder: "무엇을 확인할지", "aria-label": "캡처 설명", disabled: ro, oninput: (e) => { r.cap = e.target.value; schedMeeting(); } }),
-        ro ? null : h("button", { type: "button", class: "x", "aria-label": "캡처 삭제", onclick: () => { d.refs.splice(k, 1); db && db.doc("photos/" + r.pid).delete().catch(() => {}); schedMeeting(); buildForm(); } }, "×")));
+    const parts = String(r.cap || "").split("\n"); const title = parts[0] || ""; const note = parts.slice(1).join("\n");
+    const save = (t, n) => { r.cap = n ? t + "\n" + n : t; schedMeeting(); };
+    const img = h("img", { alt: title || "캡처", title: "눌러서 크게 보기", onclick: () => ivZoom(img.src) }); photoSrc({ src: "db:" + r.pid }, img);
+    const ti = h("input", { type: "text", class: "ivref-t", value: title, placeholder: "어디를 볼지 (제목)", "aria-label": "캡처 제목", disabled: ro, oninput: (e) => save(e.target.value, no.value) });
+    const no = h("textarea", { class: "ivref-n", rows: 2, placeholder: "확인할 점 · 물어볼 것", "aria-label": "확인할 점", disabled: ro, oninput: (e) => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; save(ti.value, e.target.value); } });
+    no.value = note; requestAnimationFrame(() => { no.style.height = "auto"; no.style.height = no.scrollHeight + "px"; });
+    return h("figure", { class: "ivref" },
+      h("figcaption", {}, h("span", { class: "ivref-no" }, String(k + 1)), h("div", { class: "ivref-tx" }, ti, no),
+        ro ? null : h("button", { type: "button", class: "x", "aria-label": "캡처 삭제", onclick: () => { d.refs.splice(k, 1); db && db.doc("photos/" + r.pid).delete().catch(() => {}); schedMeeting(); buildForm(); } }, "×")),
+      h("div", { class: "ivref-im" }, img));
   });
   const add = ro ? null : h("button", { type: "button", class: "addrow small", onclick: () => refIn.click() }, "캡처 넣기");
   return h("div", { class: "msec ivrefs" }, h("div", { class: "msec-h" }, `이력서·포트폴리오에서 확인할 부분${d.refs.length ? ` (${d.refs.length})` : ""}`),
-    d.refs.length ? h("div", { class: "ivref-grid" }, ...items) : h("p", { class: "iv-e" }, "확인할 부분을 캡처해 넣어 두면 면접 중에 바로 볼 수 있습니다 · 이미지는 AI 정리에 쓰지 않습니다"), add);
+    d.refs.length ? h("div", { class: "ivref-grid" }, ...items) : h("p", { class: "iv-e" }, "확인할 부분을 캡처해 넣어 두면 면접 중에 바로 볼 수 있습니다 · 이미지는 AI 정리에 쓰지 않습니다"), d.refs.length ? h("p", { class: "iv-e" }, "노란 음영 = 면접에서 확인할 곳 · 이미지를 누르면 크게 보입니다 · 이미지는 AI 정리에 쓰지 않습니다") : null, add);
 }
 function agendaBlock(a, i, ro) {
   const d = M.data;
