@@ -854,6 +854,16 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .pend .prow { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 14px; }
 .pend .prow .hint { margin-left: auto; white-space: nowrap; }
 .livepill { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 80; background: #d93025; color: #fff; border: 0; border-radius: 20px; padding: 9px 16px; font: inherit; font-size: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.22); cursor: pointer; max-width: calc(100vw - 32px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ivdoc { display: flex; gap: 8px; align-items: center; margin: 4px 0 2px; }
+.ivdoc-b { flex: none; height: 34px; padding: 0 14px; border-radius: 8px; border: 0; background: #1f3f8f; color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+.ivdoc-in { flex: 1; min-width: 0; height: 34px; border: 1px solid var(--sep, #e6e6e3); border-radius: 8px; padding: 0 10px; font-size: 13px; color: var(--fg2, #555); background: transparent; }
+.ivref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 8px 0; }
+.ivref { margin: 0; border: 1px solid var(--sep, #e6e6e3); border-radius: 10px; overflow: hidden; background: #fff; }
+.ivref img { display: block; width: 100%; max-height: 220px; object-fit: cover; object-position: top; cursor: zoom-in; }
+.ivref figcaption { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--sep, #e6e6e3); }
+.ivref figcaption input { flex: 1; min-width: 0; border: 0; font-size: 13px; background: transparent; }
+.ivzoom { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; }
+.ivzoom img { max-width: 100%; max-height: 100%; border-radius: 8px; background: #fff; }
 </style>
 </head>
 <body>
@@ -898,7 +908,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612120010"></script>
-<script src="app.js?v=202612120010"></script>
+<script src="shim.js?v=202612141200"></script>
+<script src="app.js?v=202612141200"></script>
 </body>
 </html>

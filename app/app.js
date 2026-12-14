@@ -2206,9 +2206,11 @@ function liveItems(d) {
     const tt = str(a.title); if (/금지/.test(tt)) continue;
     const doc = /서류 확인/.test(tt), items = [];
     for (const raw of String(a.discuss || "").split("\n")) {
-      const l = raw.replace(/^\s*(?:[-•·*]\s*)?/, "").trim();
-      if (!l || /^└|^볼 신호|^꼬리|^말하기|^넘어가기|^들을 것/.test(l)) continue;
-      if (doc || /^Q\d/.test(l) || /^주장\s*[:：]/.test(l) || /[?？]\s*(\[[^\]]*\])?$/.test(l)) items.push(l.replace(/^Q\d+\s*/, "").replace(/^\[[^\]]*\]\s*/, ""));
+      if (!doc && /^\s{2,}/.test(raw)) continue; // 들여쓴 줄(꼬리 질문·들을 것)은 목록에 넣지 않음
+      let l = raw.replace(/^\s*(?:[-•·]\s+|\*\s+)?/, "").trim();
+      if (!l || /^>|^└|^볼 신호|^꼬리|^말하기|^넘어가기|^들을 것/.test(l)) continue;
+      l = l.replace(/\*\*|==/g, "").replace(/^\*(.+)\*$/, "$1").trim();
+      if (doc || /^Q\d/.test(l) || /^주장\s*[:：]/.test(l) || /[?？]\s*(\[[^\]]*\])?$/.test(l)) items.push(l.replace(/^Q\d+[.)]?\s*/, "").replace(/^\[[^\]]*\]\s*/, ""));
     }
     if (!items.length && tt && !doc) items.push(tt);
     if (items.length) out.push({ sec: tt || "안건", items: items.map(t => ({ t, k: lvKey(t) })) });
@@ -2327,7 +2329,7 @@ async function newMeeting() {
 }
 function editable(m) {
   const ag = arr(m.agenda).map(a => ({ id: a.id || nid(), title: str(a.title), discuss: a.discuss || "", decision: a.decision || "", todos: arr(a.todos).map(t => ({ t: t.t || "", owner: t.owner || "", due: t.due || "", done: !!t.done })) }));
-  return { title: m.title || "", date: m.date || todayStr(), time: m.time || "", mtype: m.mtype || "일반 회의", people: arr(m.people).map(String), agenda: ag, memo: m.memo || "", jd: m.jd || "", resume: m.resume || "", live: { checked: arr(m.live && m.live.checked).map(String) }, txStatus: m.txStatus || (m.hasTranscript ? "done" : "none") };
+  return { title: m.title || "", date: m.date || todayStr(), time: m.time || "", mtype: m.mtype || "일반 회의", people: arr(m.people).map(String), agenda: ag, memo: m.memo || "", jd: m.jd || "", resume: m.resume || "", roundUrl: m.roundUrl || "", refs: arr(m.refs).map(r => ({ pid: str(r.pid), cap: str(r.cap) })).filter(r => r.pid), live: { checked: arr(m.live && m.live.checked).map(String) }, txStatus: m.txStatus || (m.hasTranscript ? "done" : "none") };
 }
 function schedMeeting() { clearTimeout(M.t); M.t = setTimeout(() => { flushMeeting(); if (M.dom && M.dom.live) liveBox(); }, 800); }
 async function flushMeeting() {
@@ -2336,10 +2338,10 @@ async function flushMeeting() {
   if (!M.id || !M.data || !db || !canWrite) return;
   if (M.saving) { M.queued = true; return; }
   const id = M.id, d = M.data;
-  const patch = { title: d.title.trim(), date: d.date, time: d.time, mtype: d.mtype, people: d.people, agenda: d.agenda, memo: d.memo.slice(0, 30000), jd: (d.jd || "").slice(0, 30000), resume: (d.resume || "").slice(0, 60000), live: d.live || { checked: [] }, txStatus: d.txStatus, updatedAt: Date.now(), fresh: false,
+  const patch = { title: d.title.trim(), date: d.date, time: d.time, mtype: d.mtype, people: d.people, agenda: d.agenda, memo: d.memo.slice(0, 30000), jd: (d.jd || "").slice(0, 30000), resume: (d.resume || "").slice(0, 60000), roundUrl: (d.roundUrl || "").slice(0, 600), refs: arr(d.refs).slice(0, 20), live: d.live || { checked: [] }, txStatus: d.txStatus, updatedAt: Date.now(), fresh: false,
     preview: [d.title, ...d.agenda.map(a => [a.title, a.discuss, a.decision].filter(Boolean).join(" ")), d.memo].filter(Boolean).join("\n").slice(0, 300) };
   const m = S.meetings.find(x => x.id === id);
-  if (m && JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "jd", "resume", "live", "txStatus"].map(k => m[k] || "")) === JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "jd", "resume", "live", "txStatus"].map(k => patch[k] || ""))) return;
+  if (m && JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "jd", "resume", "roundUrl", "refs", "live", "txStatus"].map(k => m[k] || "")) === JSON.stringify(["title", "date", "time", "mtype", "people", "agenda", "memo", "jd", "resume", "roundUrl", "refs", "live", "txStatus"].map(k => patch[k] || ""))) return;
   if (JSON.stringify(patch).length > 300000) { toast("회의록이 너무 길어 저장하지 못했습니다"); return; }
   M.saving = true;
   try { await db.doc("meetings/" + id).update(patch); if (m) Object.assign(m, patch); if (M.dom && M.dom.state) M.dom.state.textContent = "저장됨"; }
@@ -2505,7 +2507,7 @@ function buildForm(focusSel) {
     const jdE = mBed(d.jd || "", "채용 공고(JD)를 붙여 넣으세요 · 노션 JD 페이지 내용을 복사해 와도 됩니다 · '■ 역할'처럼 섹션을 나누면 카드로 보여 줍니다", "JD", v => { d.jd = v; clearTimeout(M.jdT); M.jdT = setTimeout(() => jdBox.replaceChildren(jdCards(d.jd) || ""), 600); }, "", ro);
     const rsE = mBed(d.resume || "", "이력서·경력기술서 내용을 붙여 넣으세요 · 종이 이력서는 사진으로 첨부해도 읽습니다", "이력서", v => d.resume = v, "", ro);
     M.dom.ivEds = [jdE, rsE];
-    ivx.push(h("div", { class: "msec" }, h("div", { class: "msec-h" }, "JD (직무 기술서)"), jdBox, jdE.el), h("div", { class: "msec" }, h("div", { class: "msec-h" }, "이력서"), rsE.el));
+    ivx.push(ivDocBar(ro), ivRefsBox(ro), h("div", { class: "msec" }, h("div", { class: "msec-h" }, "JD (직무 기술서)"), jdBox, jdE.el), h("div", { class: "msec" }, h("div", { class: "msec-h" }, "이력서 (AI가 읽는 글 · 나이·성별·연락처는 빼고)"), rsE.el));
   } else M.dom.ivEds = null;
   F.replaceChildren(dline, title, props, ...ivx, ...agendas, addA, h("div", { class: "msec" }, h("div", { class: "msec-h" }, isInterview(d) ? "면접 메모" : "기타 메모"), memo));
   if (focusSel) { const el = $(focusSel, F); if (el) el.focus(); }
@@ -2543,6 +2545,51 @@ function mBed(val, ph, label, fn, cls, ro) {
   const e = blockEd({ compact: true, ro, ph, label, text: val, onChange: (v) => { fn(v); schedMeeting(); if (M.dom && M.dom.state) M.dom.state.textContent = "편집 중…"; } });
   e.el.classList.add("ta", "mbed"); if (cls) e.el.classList.add(cls);
   return e;
+}
+// 면접: 라운드HR 이력서·포트폴리오 열기 버튼, 확인할 부분 캡처 (12/14)
+function ivOpenDoc() {
+  const u = (M.data && M.data.roundUrl || "").trim();
+  if (!/^https:\/\//.test(u)) { toast("먼저 라운드 지원자 링크를 넣어 주세요"); return; }
+  const w = Math.min(900, Math.round(screen.availWidth * 0.45));
+  const win = window.open(u, "ivdoc", `popup=yes,width=${w},height=${screen.availHeight},left=${screen.availWidth - w},top=0`);
+  if (!win) window.open(u, "_blank", "noopener");
+}
+function ivDocBar(ro) {
+  const d = M.data;
+  const inp = h("input", { type: "url", class: "ivdoc-in", value: d.roundUrl || "", placeholder: "라운드HR 지원자 링크 붙여 넣기", "aria-label": "라운드HR 지원자 링크", disabled: ro,
+    oninput: (e) => { d.roundUrl = e.target.value.trim(); schedMeeting(); } });
+  return h("div", { class: "ivdoc" }, h("button", { type: "button", class: "ivdoc-b", onclick: ivOpenDoc, title: "옆 창으로 열립니다" }, "이력서·포트폴리오 열기"), inp);
+}
+let refIn = null;
+async function ivAddRef(file) {
+  if (!file || !db || !M.data) return;
+  let r = await shrink(file, 1600, 0.78);
+  if (r.data.length > 700000) r = await shrink(file, 1200, 0.7);
+  if (r.data.length > 700000) { toast("이미지가 너무 커서 넣지 못했습니다"); return; }
+  const pid = uidk() + uidk();
+  await db.doc("photos/" + pid).set({ data: r.data, createdAt: Date.now(), by: uid || "" });
+  PHOTO[pid] = r.data;
+  const cap = (file.name || "").replace(/\.[a-z0-9]+$/i, "").replace(/^\d+[_\- ]*/, "").replace(/_/g, " ");
+  M.data.refs = arr(M.data.refs); M.data.refs.push({ pid, cap: /^(image|screenshot|스크린샷)/i.test(cap) ? "" : cap });
+  schedMeeting(); buildForm();
+}
+function ivZoom(src) {
+  const ov = h("div", { class: "ivzoom", onclick: () => ov.remove() }, h("img", { src, alt: "확인할 부분 크게 보기" }));
+  document.body.append(ov);
+}
+function ivRefsBox(ro) {
+  const d = M.data; d.refs = arr(d.refs);
+  if (!refIn) { refIn = h("input", { type: "file", accept: "image/*", multiple: true, class: "ivref-in", "aria-label": "확인할 부분 캡처 넣기", style: "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none",
+    onchange: async () => { const fs = [...refIn.files]; refIn.value = ""; for (const f of fs) await ivAddRef(f); } }); document.body.append(refIn); }
+  const items = d.refs.map((r, k) => {
+    const img = h("img", { alt: r.cap || "캡처", onclick: () => ivZoom(img.src) }); photoSrc({ src: "db:" + r.pid }, img);
+    return h("figure", { class: "ivref" }, img,
+      h("figcaption", {}, h("input", { type: "text", value: r.cap, placeholder: "무엇을 확인할지", "aria-label": "캡처 설명", disabled: ro, oninput: (e) => { r.cap = e.target.value; schedMeeting(); } }),
+        ro ? null : h("button", { type: "button", class: "x", "aria-label": "캡처 삭제", onclick: () => { d.refs.splice(k, 1); db && db.doc("photos/" + r.pid).delete().catch(() => {}); schedMeeting(); buildForm(); } }, "×")));
+  });
+  const add = ro ? null : h("button", { type: "button", class: "addrow small", onclick: () => refIn.click() }, "캡처 넣기");
+  return h("div", { class: "msec ivrefs" }, h("div", { class: "msec-h" }, `이력서·포트폴리오에서 확인할 부분${d.refs.length ? ` (${d.refs.length})` : ""}`),
+    d.refs.length ? h("div", { class: "ivref-grid" }, ...items) : h("p", { class: "iv-e" }, "확인할 부분을 캡처해 넣어 두면 면접 중에 바로 볼 수 있습니다 · 이미지는 AI 정리에 쓰지 않습니다"), add);
 }
 function agendaBlock(a, i, ro) {
   const d = M.data;
