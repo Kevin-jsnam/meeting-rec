@@ -867,6 +867,21 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .ivref-n::placeholder, .ivref-t::placeholder { color: #9aa0a6; font-weight: 400; }
 .ivref-im { padding: 8px; background: #fff; }
 .ivref img { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; object-position: top left; cursor: zoom-in; border-radius: 4px; }
+.cv { margin: 6px 0 8px; } .cv-sum { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; } .cv-sum span { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; background: #eef2fa; color: #1f3f8f; } .cv-sum span.warn { background: #fbeceb; color: #b3261e; }
+.cv-grid { display: grid; gap: 6px; } .cv-row { display: grid; grid-template-columns: 150px 1fr 64px; gap: 10px; align-items: center; }
+.cv-lab { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; } .cv-lab b { font-size: 13px; } .cv-lab span { font-size: 11px; color: #6e6e73; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-track { position: relative; height: 26px; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(127,127,127,.12) calc(10% - 1px) 10%); border-radius: 4px; }
+.cv-bar { position: absolute; top: 3px; bottom: 3px; background: #1f3f8f; border-radius: 4px; display: flex; align-items: center; overflow: visible; min-width: 4px; } .cv-bar span { font-size: 11px; color: #fff; padding: 0 6px; white-space: nowrap; }
+.cv-bar.short { background: #e0a100; } .cv-bar.short span { color: #3a2a00; } .cv-bar.cur { background-image: linear-gradient(90deg, transparent 80%, rgba(255,255,255,.35)); }
+.cv-gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, rgba(179,38,30,.18) 0 4px, transparent 4px 8px); border-left: 1px dashed #b3261e; border-right: 1px dashed #b3261e; }
+.cv-num { font-size: 11.5px; font-weight: 600; color: #1f3f8f; text-align: center; padding: 2px 0; border-radius: 6px; background: #eef2fa; } .cv-num.zero { color: #b3261e; background: #fbeceb; }
+.cv-axis .cv-track { height: 16px; background: none; } .cv-axis span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: #8e8e93; }
+.cv-leg { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 11.5px; color: #6e6e73; } .cv-leg i { display: inline-block; width: 14px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; } .l-bar { background: #1f3f8f; } .l-short { background: #e0a100; } .l-gap { background: repeating-linear-gradient(45deg, rgba(179,38,30,.35) 0 3px, transparent 3px 6px); }
+.jd-note { font-size: 12px; color: #9a6500; background: #fff7e0; border-radius: 6px; padding: 5px 9px; margin: 2px 0 8px; }
+.ivraw { margin: 6px 0 2px; } .ivraw > summary { cursor: pointer; font-size: 12.5px; color: #1f3f8f; padding: 4px 0; } .ivraw[open] > summary { margin-bottom: 4px; }
+.ivf-bar { display: flex; height: 34px; border-radius: 8px; overflow: hidden; gap: 2px; margin: 6px 0 8px; } .ivf-seg { border: 0; cursor: pointer; color: #fff; font-size: 12px; min-width: 22px; padding: 0; } .ivf-seg:hover { filter: brightness(1.1); }
+.ivf-lab { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 14px; } .ivf-l { display: flex; align-items: center; gap: 6px; border: 0; background: none; text-align: left; padding: 3px 0; cursor: pointer; font: inherit; color: inherit; } .ivf-l i { flex: none; width: 10px; height: 10px; border-radius: 2px; } .ivf-n { flex: 1; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ivf-m { font-size: 11.5px; color: #6e6e73; white-space: nowrap; }
+@media (max-width: 640px) { .cv-row { grid-template-columns: 92px 1fr 52px; gap: 6px; } }
 .ivzoom { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; }
 .ivzoom img { max-width: 100%; max-height: 100%; border-radius: 8px; background: #fff; }
 </style>
@@ -913,7 +928,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612141300"></script>
-<script src="app.js?v=202612141300"></script>
+<script src="shim.js?v=202612141400"></script>
+<script src="app.js?v=202612141400"></script>
 </body>
 </html>

@@ -2187,16 +2187,20 @@ function parseJd(t) {
     const l = raw.trim(); if (!l) continue;
     const m = l.match(/^(?:■|□|▶|◆|#{1,4})\s*(.+)$/) || l.match(/^[\[【]\s*(.+?)\s*[\]】]$/);
     if (m && m[1].length <= 40) { cur = { title: m[1].replace(/[:：]\s*$/, ""), items: [] }; secs.push(cur); continue; }
+    const im = l.match(/^[\[【]\s*([^\]】]{1,24})\s*[\]】]\s*(.+)$/);
+    if (im) { cur = { title: im[1], items: im[2].split(/\s+\/\s+|\s*;\s*/).map(x => x.trim()).filter(Boolean) }; secs.push(cur); continue; }
     if (!cur) continue;
     cur.items.push(l.replace(/^(?:[-•·*▪○●]|\d+[.)])\s*/, ""));
   }
   return secs.filter(x => x.items.length);
 }
-function jdKind(t) { return /비선호|지양|불가|제외/.test(t) ? "minus" : /선호|우대|플러스/.test(t) ? "plus" : /KPI|성과|목표|지표/i.test(t) ? "kpi" : /온보딩|입사 후|90일|기대치/.test(t) ? "onb" : /역량|자격|요건|경험|스킬/.test(t) ? "skill" : /역할|업무|책임|미션|R&R/i.test(t) ? "role" : "etc"; }
+function jdKind(t) { return /비선호|지양|불가|제외|안 맞는/.test(t) ? "minus" : /선호|우대|플러스/.test(t) ? "plus" : /KPI|성과|목표|지표/i.test(t) ? "kpi" : /온보딩|입사 후|90일|기대치/.test(t) ? "onb" : /역량|자격|요건|경험|스킬/.test(t) ? "skill" : /역할|업무|책임|미션|R&R/i.test(t) ? "role" : "etc"; }
 function jdCards(t) {
   const secs = parseJd(t); if (!secs.length) return null;
-  return h("div", { class: "jd-cards" }, ...secs.map(x => h("div", { class: "jd-card " + jdKind(x.title) }, h("h5", {}, x.title),
+  const note = (String(t || "").match(/^\s*(※[^\n]+)/) || [])[1];
+  const cards = h("div", { class: "jd-cards" }, ...secs.map(x => h("div", { class: "jd-card " + jdKind(x.title) }, h("h5", {}, x.title),
     h("div", { class: "jd-chips" }, ...x.items.slice(0, 14).map(i => h(i.length > 46 ? "p" : "span", { class: i.length > 46 ? "jd-li" : "jd-chip" }, i))))));
+  return note ? h("div", {}, h("p", { class: "jd-note" }, note), cards) : cards;
 }
 // 실시간 확인: 안건의 서류 확인 포인트·준비 질문을 체크 목록으로 (12/11)
 const lvKey = (t) => { let x = 5381; for (const c of t) x = ((x << 5) + x + c.charCodeAt(0)) | 0; return (x >>> 0).toString(36); };
@@ -2505,9 +2509,14 @@ function buildForm(focusSel) {
   if (isInterview(d)) {
     const jdBox = h("div", {}, jdCards(d.jd) || "");
     const jdE = mBed(d.jd || "", "채용 공고(JD)를 붙여 넣으세요 · 노션 JD 페이지 내용을 복사해 와도 됩니다 · '■ 역할'처럼 섹션을 나누면 카드로 보여 줍니다", "JD", v => { d.jd = v; clearTimeout(M.jdT); M.jdT = setTimeout(() => jdBox.replaceChildren(jdCards(d.jd) || ""), 600); }, "", ro);
-    const rsE = mBed(d.resume || "", "이력서·경력기술서 내용을 붙여 넣으세요 · 종이 이력서는 사진으로 첨부해도 읽습니다", "이력서", v => d.resume = v, "", ro);
+    const cvBox = h("div", {}, careerViz(d.resume) || "");
+    const rsE = mBed(d.resume || "", "이력서·경력기술서 내용을 붙여 넣으세요 · 종이 이력서는 사진으로 첨부해도 읽습니다 · '1) 회사 직급 (2020.01~2023.05)' 꼴이면 경력 그림으로 보여 줍니다", "이력서", v => { d.resume = v; clearTimeout(M.cvT); M.cvT = setTimeout(() => cvBox.replaceChildren(careerViz(d.resume) || ""), 600); }, "", ro);
     M.dom.ivEds = [jdE, rsE];
-    ivx.push(ivDocBar(ro), ivRefsBox(ro), h("div", { class: "msec" }, h("div", { class: "msec-h" }, "JD (직무 기술서)"), jdBox, jdE.el), h("div", { class: "msec" }, h("div", { class: "msec-h" }, "이력서 (AI가 읽는 글 · 나이·성별·연락처는 빼고)"), rsE.el));
+    const raw = (label, el, has) => { const dt = h("details", { class: "ivraw" }, h("summary", {}, label), el); if (!has) dt.open = true; return dt; };
+    ivx.push(ivDocBar(ro), ivRefsBox(ro),
+      h("div", { class: "msec" }, h("div", { class: "msec-h" }, "경력 한눈에 (이력서 글에서 자동)"), cvBox, raw("이력서 원문 보기·고치기 (AI가 읽는 글 · 나이·성별·연락처는 빼고)", rsE.el, !!careerViz(d.resume))),
+      h("div", { class: "msec" }, h("div", { class: "msec-h" }, "JD (직무 기술서)"), jdBox, raw("JD 원문 보기·고치기", jdE.el, !!jdCards(d.jd))));
+    const fl = ivFlow(d); if (fl) ivx.push(fl);
   } else M.dom.ivEds = null;
   F.replaceChildren(dline, title, props, ...ivx, ...agendas, addA, h("div", { class: "msec" }, h("div", { class: "msec-h" }, isInterview(d) ? "면접 메모" : "기타 메모"), memo));
   if (focusSel) { const el = $(focusSel, F); if (el) el.focus(); }
@@ -2545,6 +2554,61 @@ function mBed(val, ph, label, fn, cls, ro) {
   const e = blockEd({ compact: true, ro, ph, label, text: val, onChange: (v) => { fn(v); schedMeeting(); if (M.dom && M.dom.state) M.dom.state.textContent = "편집 중…"; } });
   e.el.classList.add("ta", "mbed"); if (cls) e.el.classList.add(cls);
   return e;
+}
+// 면접: 이력서 글에서 경력 타임라인, 안건 제목에서 시간 배분 막대 (12/14)
+function parseCareer(t) {
+  const now = new Date(), nowM = now.getFullYear() * 12 + now.getMonth();
+  const rows = []; let cur = null;
+  for (const raw of String(t || "").replace(/\r/g, "").split("\n")) {
+    const l = raw.trim(); if (!l) continue;
+    const m = l.match(/^(?:\d+[.)]\s*)(.+?)\s*\((\d{4})\.(\d{1,2})\s*[~∼\-–]\s*(?:(\d{4})\.(\d{1,2})|현재|재직)/);
+    if (m) {
+      const a = +m[2] * 12 + (+m[3] - 1), b = m[4] ? +m[4] * 12 + (+m[5] - 1) : nowM;
+      const nm = m[1].replace(/\(주\)|㈜/g, "").replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/\s+/g, " ").trim();
+      cur = { name: nm.split(" ")[0], role: nm.split(" ").slice(1).join(" "), a, b: Math.max(a + 1, b), cur: !m[4], nums: 0 };
+      rows.push(cur); if (/[0-9][0-9,.]*\s*(%|%p|억|만|명|곳|배)/.test(l.slice(m[0].length))) cur.nums++; continue;
+    }
+    if (cur && /^[-•·]/.test(l) && /[0-9][0-9,.]*\s*(%|%p|억|만|명|곳|배)/.test(l)) cur.nums++;
+  }
+  return rows.sort((x, y) => x.a - y.a);
+}
+function careerViz(t) {
+  const rows = parseCareer(t); if (rows.length < 2) return null;
+  const lo = rows[0].a, hi = Math.max(...rows.map(r => r.b)), span = Math.max(12, hi - lo);
+  const pct = (m) => ((m - lo) / span * 100).toFixed(2) + "%";
+  const ym = (m) => `${Math.floor(m / 12)}.${String(m % 12 + 1).padStart(2, "0")}`;
+  const dur = (n) => { const y = Math.floor(n / 12), mo = n % 12; return (y ? y + "년" : "") + (mo ? (y ? " " : "") + mo + "개월" : (y ? "" : "1개월 미만")); };
+  const gaps = []; for (let i = 1; i < rows.length; i++) { const g = rows[i].a - rows[i - 1].b; if (g >= 3) gaps.push({ a: rows[i - 1].b, b: rows[i].a }); }
+  const years = []; for (let y = Math.ceil(lo / 12); y * 12 <= hi; y += (span > 150 ? 2 : 1)) years.push(y);
+  const lines = rows.map(r => { const n = r.b - r.a, short = n < 18;
+    return h("div", { class: "cv-row" },
+      h("div", { class: "cv-lab" }, h("b", {}, r.name), h("span", {}, r.role)),
+      h("div", { class: "cv-track" },
+        ...gaps.map(g => h("i", { class: "cv-gap", style: `left:${pct(g.a)};width:${pct(lo + g.b - g.a)}` })),
+        h("div", { class: "cv-bar" + (short ? " short" : "") + (r.cur ? " cur" : ""), style: `left:${pct(r.a)};width:${pct(lo + n)}`, title: `${ym(r.a)} ~ ${r.cur ? "현재" : ym(r.b)}` },
+          h("span", {}, dur(n)))),
+      h("div", { class: "cv-num" + (r.nums ? "" : " zero") }, r.nums ? `숫자 ${r.nums}` : "숫자 없음"));
+  });
+  const axis = h("div", { class: "cv-row cv-axis" }, h("div", {}), h("div", { class: "cv-track" }, ...years.map(y => h("span", { style: `left:${pct(y * 12)}` }, String(y).slice(2) + "년"))), h("div", {}));
+  const total = rows.reduce((s, r) => s + (r.b - r.a), 0), shortN = rows.filter(r => r.b - r.a < 18).length;
+  const sum = h("div", { class: "cv-sum" },
+    h("span", {}, h("b", {}, dur(total)), " 경력"), h("span", {}, h("b", {}, rows.length + "곳")), h("span", {}, "평균 ", h("b", {}, dur(Math.round(total / rows.length)))),
+    shortN ? h("span", { class: "warn" }, "1년 반 미만 ", h("b", {}, shortN + "곳")) : null,
+    gaps.length ? h("span", { class: "warn" }, "공백 ", h("b", {}, gaps.map(g => dur(g.b - g.a)).join(" · "))) : null);
+  const leg = h("div", { class: "cv-leg" }, h("span", {}, h("i", { class: "l-bar" }), "재직"), h("span", {}, h("i", { class: "l-short" }), "1년 반 미만"), h("span", {}, h("i", { class: "l-gap" }), "3개월 이상 공백"), h("span", {}, "오른쪽: 성과 숫자(%·억·명) 적힌 줄 수"));
+  return h("div", { class: "cv" }, sum, h("div", { class: "cv-grid" }, ...lines, axis), leg);
+}
+function ivFlow(d) {
+  const segs = arr(d.agenda).map((a, i) => { const m = str(a.title).match(/\((\d+)\s*분\)/); return m ? { i, min: +m[1], t: str(a.title).replace(/\s*\(\d+\s*분\).*$/, "").replace(/^\d+\.\s*/, ""), tags: (str(a.title).match(/\[([①-⑩]+)\]/) || [])[1] || "" } : null; }).filter(Boolean);
+  if (segs.length < 3) return null;
+  const tot = segs.reduce((s, x) => s + x.min, 0); let acc = 0;
+  const go = (i) => { const b = $(`.agenda[data-i="${i}"]`, M.dom.form); if (b) b.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const pal = ["#c9d3e8", "#9fb2d9", "#1f3f8f", "#3f5fae", "#b3261e", "#d0742a", "#2f7d4f", "#8e8e93"];
+  return h("div", { class: "msec ivflow" }, h("div", { class: "msec-h" }, `면접 흐름 · 총 ${tot}분 (누르면 해당 질문으로 이동)`),
+    h("div", { class: "ivf-bar" }, ...segs.map((x, k) => { const st = acc; acc += x.min;
+      return h("button", { type: "button", class: "ivf-seg", style: `flex:${x.min};background:${pal[k % pal.length]}`, title: `${x.t} · ${x.min}분 (${st}~${acc}분)`, onclick: () => go(x.i) }, h("b", {}, x.min + "′")); })),
+    h("div", { class: "ivf-lab" }, ...segs.map((x, k) => h("button", { type: "button", class: "ivf-l", onclick: () => go(x.i) },
+      h("i", { style: `background:${pal[k % pal.length]}` }), h("span", { class: "ivf-n" }, x.t), h("span", { class: "ivf-m" }, x.min + "분" + (x.tags ? " · " + x.tags : ""))))));
 }
 // 면접: 라운드HR 이력서·포트폴리오 열기 버튼, 확인할 부분 캡처 (12/14)
 function ivOpenDoc() {
