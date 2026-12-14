@@ -2624,15 +2624,15 @@ function ivFlow(d) {
 }
 // 서류 확인 포인트: '라벨: 내용' 줄을 판단 카드로
 function ivDocViz(t) {
-  const rows = []; const kind = (l) => /맞는 점|강점/.test(l) ? "ok" : /주장|확인할/.test(l) ? "chk" : /리더|조직/.test(l) ? "lead" : /경력|이력/.test(l) ? "path" : "risk";
+  const rows = []; const kind = (l) => /맞는 점|강점/.test(l) ? "ok" : /주장|확인할/.test(l) ? "claim" : /리더|조직/.test(l) ? "lead" : /경력|이력/.test(l) ? "path" : "risk";
   for (const raw of String(t || "").split("\n")) { const l = raw.replace(/^\s*[-•·]\s*/, "").replace(/\*\*/g, "").trim(); if (!l) continue;
     const m = l.match(/^([^:：]{2,12})[:：]\s*(.+)$/); const lab = m ? m[1] : "주의", body = m ? m[2] : l; const k = m ? kind(lab) : "risk";
-    rows.push({ lab, k, items: k === "path" ? body.split(/\s*→\s*/) : body.split(/\s+\/\s+|\s*→\s*/) }); }
+    rows.push({ lab, k, items: k === "path" ? body.split(/\s*→\s*/) : body.split(/\s+\/\s+/) }); }
   if (rows.length < 2) return null;
-  const order = { path: 0, ok: 1, chk: 2, lead: 3, risk: 4 }; rows.sort((x, y) => order[x.k] - order[y.k]);
-  const KL = { ok: "맞는 점", chk: "확인할 주장", lead: "리더십 확인", path: "경력 흐름", risk: "리스크" };
+  const order = { path: 0, ok: 1, claim: 2, lead: 3, risk: 4 }; rows.sort((x, y) => order[x.k] - order[y.k]);
+  
   return h("div", { class: "ivdoc-v" }, ...rows.map(r => h("div", { class: "ivd-row " + r.k },
-    h("div", { class: "ivd-lab" }, r.k === "risk" ? KL.risk : r.lab),
+    h("div", { class: "ivd-lab" }, r.lab === "주의" ? "리스크" : r.lab),
     r.k === "path" ? h("div", { class: "ivd-path" }, ...r.items.flatMap((x, j) => j ? [h("span", { class: "ivd-arr" }, "←"), h("span", { class: "ivd-chip" }, x)] : [h("span", { class: "ivd-chip now" }, x)]))
       : h("div", { class: "ivd-items" }, ...r.items.map(x => h("span", { class: "ivd-it" }, x))))));
 }
