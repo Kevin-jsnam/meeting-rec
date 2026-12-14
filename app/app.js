@@ -2235,66 +2235,68 @@ function liveBox() {
   if (!d || !isInterview(d)) { if (el) el.remove(); M.dom.live = null; return; }
   const segs = ivSegs(d).filter(x => x.qs.length);
   if (!segs.length) { if (el) el.remove(); M.dom.live = null; return; }
-  d.live = d.live || { checked: [] };
   if (!el || !el._ui) {
     if (el) el.remove();
     el = h("aside", { class: "lvchk lvq" + (LV.on ? " open" : "") }); M.dom.wrap.append(el); M.dom.live = el;
     const head = h("button", { type: "button", class: "lvchk-h", onclick: () => { el.classList.toggle("open"); liveBox(); } });
+    const sugBtn = h("button", { type: "button", class: "lvq-ai" }, "추천 질문 뽑기");
+    const sugList = h("div", { class: "lvq-sug" }, h("p", { class: "note" }, "JD·이력서·지금까지 답변(받아쓰기·메모)을 보고 다음에 물을 질문을 추천합니다."));
     const sel = h("select", { class: "lvq-sel", "aria-label": "넣을 영역" });
-    const inp = h("textarea", { class: "lvq-in", rows: 2, placeholder: "추가 질문 입력 → Enter (Shift+Enter 줄바꿈)", "aria-label": "추가 질문 입력" });
-    const add = (q) => { const a = d.agenda[+sel.value]; if (!a || !q.trim()) return; ivAddXq(a, q.trim()); buildForm(); M.sel = +sel.value; liveBox(); };
+    const inp = h("textarea", { class: "lvq-in", rows: 2, placeholder: "직접 한 질문 적기 → Enter", "aria-label": "추가 질문 입력" });
+    const add = (q, ai) => { const k = ai != null ? ai : +sel.value, a = d.agenda[k]; if (!a || !q.trim()) return; ivAddXq(a, q.trim()); buildForm(); liveBox(); };
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); add(inp.value); inp.value = ""; } });
-    const sugBtn = h("button", { type: "button", class: "lvq-ai" }, "방금 답변으로 추가 질문 뽑기");
-    const sugList = h("div", { class: "lvq-sug" });
-    sugBtn.onclick = () => lvSuggest(d, +sel.value, sugBtn, sugList, add);
-    const chk = h("details", { class: "lvq-chk" });
-    el._ui = { head, sel, inp, sugBtn, sugList, chk };
-    el.append(head, h("div", { class: "lvchk-b" }, h("div", { class: "lvq-row" }, h("span", {}, "넣을 영역"), sel), inp,
-      sample ? sugBtn : null, sugList, chk));
+    sugBtn.onclick = () => lvSuggest(d, sugBtn, sugList, add);
+    el._ui = { head, sel };
+    el.append(head, h("div", { class: "lvchk-b" }, sample ? sugBtn : h("p", { class: "note" }, "이 화면에서는 AI를 쓸 수 없습니다."), sugList,
+      h("div", { class: "lvq-own" }, h("div", { class: "lvq-row" }, h("span", {}, "직접 적기"), sel), inp)));
   }
   const u = el._ui;
   const cur = segs.some(x => x.i === M.sel) ? M.sel : (segs.some(x => String(x.i) === u.sel.value) ? +u.sel.value : segs[0].i);
-  if (document.activeElement !== u.sel) u.sel.replaceChildren(...segs.map(x => h("option", { value: String(x.i), selected: x.i === cur }, str(d.agenda[x.i].title).replace(/\s*\[[^\]]*\]\s*/g, " ").trim().slice(0, 30))));
+  if (document.activeElement !== u.sel) u.sel.replaceChildren(...segs.map(x => h("option", { value: String(x.i), selected: x.i === cur }, ivShortT(d.agenda[x.i].title))));
   const nx = d.agenda.reduce((n, a) => n + arr(a.xq).length, 0);
   u.head.setAttribute("aria-expanded", String(el.classList.contains("open")));
-  u.head.replaceChildren(h("b", {}, "실시간 추가 질문"), h("span", {}, nx ? ` ${nx}개 추가됨` : " 면접 중 바로 추가"));
-  // 다룬 질문 체크는 접어 둔다
-  const groups = liveItems(d), ck = new Set(d.live.checked), all = groups.flatMap(g => g.items), done = all.filter(i => ck.has(i.k)).length;
-  const wasOpen = u.chk.open;
-  u.chk.replaceChildren(h("summary", {}, `다룬 질문 체크 ${done}/${all.length}`), ...groups.map(g => h("div", { class: "lvchk-g" }, h("div", { class: "lvchk-s" }, g.sec),
-    ...g.items.map(i => { const on = ck.has(i.k);
-      return h("label", { class: "lvchk-i" + (on ? " on" : "") }, h("input", { type: "checkbox", checked: on, onchange: (e) => {
-        const set = new Set(d.live.checked); e.target.checked ? set.add(i.k) : set.delete(i.k);
-        d.live = { checked: [...set].slice(0, 300) }; schedMeeting(); liveBox(); } }), h("span", {}, i.t)); }))));
-  u.chk.open = wasOpen;
+  u.head.replaceChildren(h("b", {}, "AI 추천 질문"), h("span", {}, nx ? ` · 추가한 질문 ${nx}개` : ""));
 }
-async function lvSuggest(d, ai, btn, list, add) {
-  const a = d.agenda[ai]; if (!a || !sample || btn.disabled) return;
-  const tx = ((M.tx || "").slice(-3500) + " " + (LV.partial || "")).trim();
-  const memos = String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).map(m => `Q${m[1]}. ${m[2]}${a.ans && a.ans[lvKey(m[2])] ? " → 메모: " + a.ans[lvKey(m[2])].trim() : ""}`);
-  const xq = arr(a.xq).filter(x => x.q.trim()).map(x => `추가 Q. ${x.q} → ${x.m}`);
-  if (tx.length < 30 && !memos.some(x => x.includes("메모:")) && !xq.length) { list.replaceChildren(h("p", { class: "note" }, "받아쓰기 대본이나 답변 메모가 있어야 뽑을 수 있습니다.")); return; }
+const ivShortT = (t) => str(t).replace(/\s*\[[^\]]*\]\s*/g, " ").replace(/\s*\(\d+분\)/, "").trim().slice(0, 28);
+async function lvSuggest(d, btn, list, add) {
+  if (!sample || btn.disabled) return;
+  const segs = ivSegs(d).filter(x => x.qs.length);
+  const blocks = segs.map(x => { const a = d.agenda[x.i];
+    const qs = String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).map(m => `  Q${m[1]}. ${m[2]}${a.ans && a.ans[lvKey(m[2])] ? "\n    → 메모: " + a.ans[lvKey(m[2])].trim().replace(/\n/g, " / ") : ""}`);
+    const xq = arr(a.xq).filter(x => x.q.trim()).map(x => `  추가 Q. ${x.q}${x.m.trim() ? "\n    → 메모: " + x.m.trim().replace(/\n/g, " / ") : ""}`);
+    return `[영역 ${x.i}] ${ivShortT(a.title)}\n${qs.concat(xq).join("\n")}`; }).join("\n");
+  const tx = ((M.tx || "").slice(-5000) + " " + (LV.partial || "")).trim();
   btn.disabled = true; btn.textContent = "뽑는 중…";
   try {
-    const j = await sample.json(`너는 채용 면접관을 돕는다. 지금 면접 중이고, 면접관이 바로 이어서 물을 '추가 질문' 3개를 만든다.
+    const j = await sample.json(`너는 채용 면접관을 돕는다. 지금 면접 중이다. 면접관이 다음에 물으면 좋을 질문 6개를 추천한다.
 포지션: ${str(d.title)}
-지금 영역: ${str(a.title)}
-이 영역 준비 질문과 면접관 메모:
-${memos.join("\n") || "(없음)"}
-${xq.length ? "이미 한 추가 질문:\n" + xq.join("\n") : ""}
-최근 대화(받아쓰기, 끝이 가장 최근):
-${tx.slice(-3500) || "(받아쓰기 없음)"}
+
+[JD]
+${(d.jd || "(없음)").slice(0, 3500)}
+
+[이력서]
+${(d.resume || "(없음)").slice(0, 4500)}
+
+[면접 대본 영역별 준비 질문과 면접관 답변 메모]
+${blocks}
+
+[최근 대화 받아쓰기 — 끝이 가장 최근]
+${tx || "(받아쓰기 없음)"}
 
 규칙
-- 후보자가 방금 한 답에서 빈 곳을 판다: 본인 역할과 팀 기여 구분, 숫자의 근거·기준, 판단 이유와 버린 대안, 결과와 실패, 이력서와 다른 점.
-- 준비 질문·이미 한 질문과 겹치지 않게. 면접관이 그대로 읽을 한 문장 존댓말 질문, 70자 안.
+- 지금까지 답변(메모·받아쓰기)에서 빈 곳을 우선 판다: 본인 역할과 팀 기여 구분, 숫자의 근거·기준, 판단 이유와 버린 대안, 실패와 배운 것, 이력서와 다른 점.
+- JD 핵심 요건 중 아직 확인 안 된 것, 이력서에서 검증 안 된 주장도 넣는다.
+- 준비 질문·이미 한 질문과 겹치지 않게. 면접관이 그대로 읽을 존댓말 한 문장, 80자 안.
 - 나이·성별·결혼·가족·건강·출신 등 직무와 무관한 개인 정보는 묻지 않는다.
-- JSON만: {"qs":[{"q":"질문","why":"왜 묻는지 20자 안"}]}`, { modelTier: "default", cache: false });
-    const qs = arr(j && j.qs).filter(x => x && x.q).slice(0, 3);
-    list.replaceChildren(...(qs.length ? qs.map(x => h("div", { class: "lvq-s" }, h("div", {}, h("div", { class: "lvq-q" }, str(x.q)), x.why ? h("div", { class: "lvq-w" }, str(x.why)) : null),
-      h("button", { type: "button", onclick: (e) => { add(str(x.q)); e.currentTarget.textContent = "넣음"; e.currentTarget.disabled = true; } }, "넣기"))) : [h("p", { class: "note" }, "뽑힌 질문이 없습니다.")]));
+- area는 위 [영역 n]의 n 중 가장 맞는 것. 급한 순서(지금 바로 물을 것부터)로.
+- JSON만: {"qs":[{"q":"질문","why":"근거 25자 안","area":n}]}`, { modelTier: "default", cache: false });
+    const ok = new Set(segs.map(x => x.i)), qs = arr(j && j.qs).filter(x => x && x.q).slice(0, 8);
+    list.replaceChildren(...(qs.length ? qs.map(x => { const ai = ok.has(+x.area) ? +x.area : null;
+      return h("div", { class: "lvq-s" }, h("div", {}, h("div", { class: "lvq-q" }, str(x.q)), h("div", { class: "lvq-w" }, [ai != null ? ivShortT(d.agenda[ai].title) : "", str(x.why || "")].filter(Boolean).join(" · "))),
+        h("button", { type: "button", title: "이 질문을 해당 영역 표에 넣고 답변 메모 칸을 만듭니다", onclick: (e) => { add(str(x.q), ai); e.currentTarget.textContent = "넣음"; e.currentTarget.disabled = true; } }, "물어봄")); })
+      : [h("p", { class: "note" }, "뽑힌 질문이 없습니다.")]));
   } catch (e) { list.replaceChildren(h("p", { class: "note" }, e && e.code === "not_granted" ? "AI 사용 권한이 꺼져 있습니다." : "지금은 뽑지 못했습니다. 잠시 뒤 다시 눌러 주세요.")); }
-  finally { btn.disabled = false; btn.textContent = "방금 답변으로 추가 질문 뽑기"; }
+  finally { btn.disabled = false; btn.textContent = "다시 뽑기"; }
 }
 setInterval(() => { if (M.dom && M.dom.live && M.dom.live.classList.contains("open") && (LV.on || document.visibilityState === "visible")) liveBox(); }, 4000);
 const isInterview = (m) => !!m && (m.mtype || "") === "면접";
