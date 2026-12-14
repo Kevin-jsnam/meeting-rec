@@ -2233,20 +2233,68 @@ function liveBox() {
   const d = M.data; if (!M.dom || !M.dom.wrap) return;
   let el = M.dom.live;
   if (!d || !isInterview(d)) { if (el) el.remove(); M.dom.live = null; return; }
-  const groups = liveItems(d); if (!groups.length) { if (el) el.remove(); M.dom.live = null; return; }
-  if (!el) { el = h("aside", { class: "lvchk" + (LV.on ? " open" : "") }); M.dom.wrap.append(el); M.dom.live = el; }
+  const segs = ivSegs(d).filter(x => x.qs.length);
+  if (!segs.length) { if (el) el.remove(); M.dom.live = null; return; }
   d.live = d.live || { checked: [] };
-  const ck = new Set(d.live.checked), all = groups.flatMap(g => g.items), done = all.filter(i => ck.has(i.k)).length;
-  const tx = ((M.tx || "").slice(-6000) + " " + (LV.partial || ""));
-  const head = h("button", { type: "button", class: "lvchk-h", "aria-expanded": String(el.classList.contains("open")), onclick: () => { el.classList.toggle("open"); liveBox(); } },
-    h("b", {}, "실시간 확인"), h("span", {}, ` ${done}/${all.length}`), h("span", { class: "lvchk-bar" }, h("i", { style: `width:${all.length ? Math.round(done / all.length * 100) : 0}%` })));
-  const body = h("div", { class: "lvchk-b" }, ...groups.map(g => h("div", { class: "lvchk-g" }, h("div", { class: "lvchk-s" }, g.sec),
-    ...g.items.map(i => { const on = ck.has(i.k), hint = !on && tx.length > 40 && lvMentioned(i.t, tx);
+  if (!el || !el._ui) {
+    if (el) el.remove();
+    el = h("aside", { class: "lvchk lvq" + (LV.on ? " open" : "") }); M.dom.wrap.append(el); M.dom.live = el;
+    const head = h("button", { type: "button", class: "lvchk-h", onclick: () => { el.classList.toggle("open"); liveBox(); } });
+    const sel = h("select", { class: "lvq-sel", "aria-label": "넣을 영역" });
+    const inp = h("textarea", { class: "lvq-in", rows: 2, placeholder: "추가 질문 입력 → Enter (Shift+Enter 줄바꿈)", "aria-label": "추가 질문 입력" });
+    const add = (q) => { const a = d.agenda[+sel.value]; if (!a || !q.trim()) return; ivAddXq(a, q.trim()); buildForm(); M.sel = +sel.value; liveBox(); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); add(inp.value); inp.value = ""; } });
+    const sugBtn = h("button", { type: "button", class: "lvq-ai" }, "방금 답변으로 추가 질문 뽑기");
+    const sugList = h("div", { class: "lvq-sug" });
+    sugBtn.onclick = () => lvSuggest(d, +sel.value, sugBtn, sugList, add);
+    const chk = h("details", { class: "lvq-chk" });
+    el._ui = { head, sel, inp, sugBtn, sugList, chk };
+    el.append(head, h("div", { class: "lvchk-b" }, h("div", { class: "lvq-row" }, h("span", {}, "넣을 영역"), sel), inp,
+      sample ? sugBtn : null, sugList, chk));
+  }
+  const u = el._ui;
+  const cur = segs.some(x => x.i === M.sel) ? M.sel : (segs.some(x => String(x.i) === u.sel.value) ? +u.sel.value : segs[0].i);
+  if (document.activeElement !== u.sel) u.sel.replaceChildren(...segs.map(x => h("option", { value: String(x.i), selected: x.i === cur }, str(d.agenda[x.i].title).replace(/\s*\[[^\]]*\]\s*/g, " ").trim().slice(0, 30))));
+  const nx = d.agenda.reduce((n, a) => n + arr(a.xq).length, 0);
+  u.head.setAttribute("aria-expanded", String(el.classList.contains("open")));
+  u.head.replaceChildren(h("b", {}, "실시간 추가 질문"), h("span", {}, nx ? ` ${nx}개 추가됨` : " 면접 중 바로 추가"));
+  // 다룬 질문 체크는 접어 둔다
+  const groups = liveItems(d), ck = new Set(d.live.checked), all = groups.flatMap(g => g.items), done = all.filter(i => ck.has(i.k)).length;
+  const wasOpen = u.chk.open;
+  u.chk.replaceChildren(h("summary", {}, `다룬 질문 체크 ${done}/${all.length}`), ...groups.map(g => h("div", { class: "lvchk-g" }, h("div", { class: "lvchk-s" }, g.sec),
+    ...g.items.map(i => { const on = ck.has(i.k);
       return h("label", { class: "lvchk-i" + (on ? " on" : "") }, h("input", { type: "checkbox", checked: on, onchange: (e) => {
         const set = new Set(d.live.checked); e.target.checked ? set.add(i.k) : set.delete(i.k);
-        d.live = { checked: [...set].slice(0, 300) }; schedMeeting(); liveBox(); } }), h("span", {}, i.t), hint ? h("em", {}, "언급됨?") : null); }))),
-    h("p", { class: "note" }, "체크는 이 회의에 저장되고, 면접 정리 때 '다룬 질문' 참고로 씁니다. ‘언급됨?’은 대본 단어로 짐작한 표시입니다."));
-  el.replaceChildren(head, body);
+        d.live = { checked: [...set].slice(0, 300) }; schedMeeting(); liveBox(); } }), h("span", {}, i.t)); }))));
+  u.chk.open = wasOpen;
+}
+async function lvSuggest(d, ai, btn, list, add) {
+  const a = d.agenda[ai]; if (!a || !sample || btn.disabled) return;
+  const tx = ((M.tx || "").slice(-3500) + " " + (LV.partial || "")).trim();
+  const memos = String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).map(m => `Q${m[1]}. ${m[2]}${a.ans && a.ans[lvKey(m[2])] ? " → 메모: " + a.ans[lvKey(m[2])].trim() : ""}`);
+  const xq = arr(a.xq).filter(x => x.q.trim()).map(x => `추가 Q. ${x.q} → ${x.m}`);
+  if (tx.length < 30 && !memos.some(x => x.includes("메모:")) && !xq.length) { list.replaceChildren(h("p", { class: "note" }, "받아쓰기 대본이나 답변 메모가 있어야 뽑을 수 있습니다.")); return; }
+  btn.disabled = true; btn.textContent = "뽑는 중…";
+  try {
+    const j = await sample.json(`너는 채용 면접관을 돕는다. 지금 면접 중이고, 면접관이 바로 이어서 물을 '추가 질문' 3개를 만든다.
+포지션: ${str(d.title)}
+지금 영역: ${str(a.title)}
+이 영역 준비 질문과 면접관 메모:
+${memos.join("\n") || "(없음)"}
+${xq.length ? "이미 한 추가 질문:\n" + xq.join("\n") : ""}
+최근 대화(받아쓰기, 끝이 가장 최근):
+${tx.slice(-3500) || "(받아쓰기 없음)"}
+
+규칙
+- 후보자가 방금 한 답에서 빈 곳을 판다: 본인 역할과 팀 기여 구분, 숫자의 근거·기준, 판단 이유와 버린 대안, 결과와 실패, 이력서와 다른 점.
+- 준비 질문·이미 한 질문과 겹치지 않게. 면접관이 그대로 읽을 한 문장 존댓말 질문, 70자 안.
+- 나이·성별·결혼·가족·건강·출신 등 직무와 무관한 개인 정보는 묻지 않는다.
+- JSON만: {"qs":[{"q":"질문","why":"왜 묻는지 20자 안"}]}`, { modelTier: "default", cache: false });
+    const qs = arr(j && j.qs).filter(x => x && x.q).slice(0, 3);
+    list.replaceChildren(...(qs.length ? qs.map(x => h("div", { class: "lvq-s" }, h("div", {}, h("div", { class: "lvq-q" }, str(x.q)), x.why ? h("div", { class: "lvq-w" }, str(x.why)) : null),
+      h("button", { type: "button", onclick: (e) => { add(str(x.q)); e.currentTarget.textContent = "넣음"; e.currentTarget.disabled = true; } }, "넣기"))) : [h("p", { class: "note" }, "뽑힌 질문이 없습니다.")]));
+  } catch (e) { list.replaceChildren(h("p", { class: "note" }, e && e.code === "not_granted" ? "AI 사용 권한이 꺼져 있습니다." : "지금은 뽑지 못했습니다. 잠시 뒤 다시 눌러 주세요.")); }
+  finally { btn.disabled = false; btn.textContent = "방금 답변으로 추가 질문 뽑기"; }
 }
 setInterval(() => { if (M.dom && M.dom.live && M.dom.live.classList.contains("open") && (LV.on || document.visibilityState === "visible")) liveBox(); }, 4000);
 const isInterview = (m) => !!m && (m.mtype || "") === "면접";
@@ -2333,7 +2381,7 @@ async function newMeeting() {
   } catch { toast("회의를 만들지 못했습니다"); }
 }
 function editable(m) {
-  const ag = arr(m.agenda).map(a => ({ id: a.id || nid(), title: str(a.title), discuss: a.discuss || "", ans: (a.ans && typeof a.ans === "object") ? a.ans : {}, extra: a.extra || "", decision: a.decision || "", todos: arr(a.todos).map(t => ({ t: t.t || "", owner: t.owner || "", due: t.due || "", done: !!t.done })) }));
+  const ag = arr(m.agenda).map(a => ({ id: a.id || nid(), title: str(a.title), discuss: a.discuss || "", ans: (a.ans && typeof a.ans === "object") ? a.ans : {}, extra: a.extra || "", xq: arr(a.xq).map(x => ({ q: str(x.q), m: x.m || "" })), decision: a.decision || "", todos: arr(a.todos).map(t => ({ t: t.t || "", owner: t.owner || "", due: t.due || "", done: !!t.done })) }));
   return { title: m.title || "", date: m.date || todayStr(), time: m.time || "", mtype: m.mtype || "일반 회의", people: arr(m.people).map(String), agenda: ag, memo: m.memo || "", jd: m.jd || "", resume: m.resume || "", roundUrl: m.roundUrl || "", refs: arr(m.refs).map(r => ({ pid: str(r.pid), cap: str(r.cap) })).filter(r => r.pid), live: { checked: arr(m.live && m.live.checked).map(String) }, txStatus: m.txStatus || (m.hasTranscript ? "done" : "none") };
 }
 function schedMeeting() { clearTimeout(M.t); M.t = setTimeout(() => { flushMeeting(); if (M.dom && M.dom.live) liveBox(); }, 800); }
@@ -2731,6 +2779,20 @@ function ivMemo(val, ph, label, fn, ro, cls) {
   if (!ro) ivAuto(ta, () => { ivGrow(ta); fn(ta.value); schedMeeting(); });
   return ta;
 }
+// 면접 중 즉석 추가 질문: 영역마다 질문 줄을 더하고 줄마다 답변 메모 (12/14)
+function ivAddXq(a, q) { a.xq = arr(a.xq); a.xq.push({ q: q || "", m: "" }); schedMeeting(); }
+function ivXqRows(a, ro) {
+  a.xq = arr(a.xq);
+  const rows = a.xq.map((x, k) => h("tr", { class: "ivt-x" + (x.m.trim() ? " has" : "") },
+    h("td", { class: "ivt-n" }, "추가" + (a.xq.length > 1 ? k + 1 : "")),
+    h("td", { class: "ivt-qc" }, h("textarea", { class: "ivs-memo ivx-q", rows: 1, placeholder: "추가 질문 입력", "aria-label": "추가 질문", disabled: ro, oninput: (e) => { ivGrow(e.target); x.q = e.target.value; schedMeeting(); } }, x.q),
+      ro ? null : h("button", { type: "button", class: "ivx-del", "aria-label": "추가 질문 삭제", onclick: () => { a.xq.splice(k, 1); schedMeeting(); buildForm(); } }, "삭제")),
+    h("td", { class: "ivt-m" }, ivMemo(x.m, "답변 메모", "추가 질문 답변 메모", v => { x.m = v; }, ro, "x"))));
+  if ((a.extra || "").trim()) rows.push(h("tr", { class: "ivt-x" }, h("td", { class: "ivt-n" }, "메모"), h("td", { class: "ivt-qc" }, h("div", { class: "ivs-qt" }, "추가로 물어본 것 (이전 메모)")),
+    h("td", { class: "ivt-m" }, ivMemo(a.extra, "", "추가 질문 메모", v => { a.extra = v; }, ro, "x"))));
+  if (!ro) rows.push(h("tr", { class: "ivt-add" }, h("td", { colspan: 3 }, h("button", { type: "button", class: "ivx-add", onclick: () => { ivAddXq(a, ""); const i = M.data.agenda.indexOf(a); buildForm(`.agenda[data-i="${i}"] tr.ivt-x:last-of-type .ivx-q`); } }, "＋ 추가 질문"))));
+  return rows;
+}
 function ivScript(a, ro) {
   a.ans = (a.ans && typeof a.ans === "object") ? a.ans : {};
   const out = []; let q = null;
@@ -2763,9 +2825,7 @@ function ivScript(a, ro) {
   return h("table", { class: "ivt" },
     h("colgroup", {}, h("col", { class: "c1" }), h("col", { class: "c2" }), h("col", { class: "c3" })),
     h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "질문 · 꼬리 질문"), h("th", {}, "답변 메모"))),
-    h("tbody", {}, ...rows,
-      h("tr", { class: "ivt-x" }, h("td", { class: "ivt-n" }, "＋"), h("td", { class: "ivt-qc" }, h("div", { class: "ivs-qt" }, "추가로 물어본 것"), h("div", { class: "ivs-sub" }, h("span", {}, "대본에 없는 질문을 줄마다 하나씩"))),
-        h("td", { class: "ivt-m" }, ivMemo(a.extra, "Q. 그때 예산은? → 월 2천", "추가 질문 메모", v => { a.extra = v; }, ro, "x")))));
+    h("tbody", {}, ...rows, ...ivXqRows(a, ro)));
 }
 function agendaBlock(a, i, ro) {
   const d = M.data;
@@ -2816,6 +2876,8 @@ function meetingDigest(withTx = true) {
     if (a.discuss.trim()) L.push("논의:", a.discuss.trim());
     const am = a.ans && Object.keys(a.ans).length ? String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).filter(m => a.ans[lvKey(m[2])]) : [];
     if (am.length) L.push("면접관 답변 메모(면접 중 직접 적음 — 대본과 함께 근거로 사용):", ...am.map(m => `Q${m[1]}. ${m[2]} → ${a.ans[lvKey(m[2])].trim()}`));
+    const xq = arr(a.xq).filter(x => x.q.trim() || x.m.trim());
+    if (xq.length) L.push("면접관이 즉석에서 더 물어본 질문(대본에 없음 — 답변 메모와 함께 근거로 사용):", ...xq.map(x => `추가 Q. ${x.q.trim() || "(질문 미기재)"} → ${x.m.trim() || "(메모 없음)"}`));
     if ((a.extra || "").trim()) L.push("면접관이 추가로 물어본 것:", a.extra.trim());
     if (a.decision.trim()) L.push("결정: " + a.decision.trim());
     a.todos.filter(t => t.t.trim()).forEach(t => L.push(`할 일: ${t.t.trim()} (담당 ${t.owner || "미정"}, 기한 ${t.due || "미정"})${t.done ? " [완료]" : ""}`));
