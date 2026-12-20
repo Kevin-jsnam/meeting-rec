@@ -1915,6 +1915,50 @@ async function loadPrefs() {
   try { const snap = await db.doc(prefsPath()).get(); if (snap.exists) { S.prefs = snap.data(); store.set("mn10.prefs", S.prefs); } } catch {}
 }
 async function savePrefs(p) { S.prefs = { ...(S.prefs || {}), ...p, updatedAt: Date.now() }; store.set("mn10.prefs", S.prefs); if (db && prefsPath()) await db.doc(prefsPath()).set(S.prefs); }
+/* 음성 인식 용어집 (12/20): settings/glossary = { text } · 대본 만들 때 Gemini에 같이 보냄 */
+const DEFAULT_TERMS = `# 회사 용어집 — 한 줄에 하나. 대본 만들 때 AI가 이 표기대로 받아 적습니다. (# 줄은 무시)
+콘스탄트
+리필드
+리브온
+정근식
+근식님
+남정수
+정수님
+상현님
+빗 형태
+부스터
+부스터 토닉
+이펙터
+스팟 앰플
+엑소좀 77
+CADPR
+PDRN
+로즈마리
+세라마이드
+헤어 미스트
+헤어 팩
+클렌저
+드리미
+올리브영
+무신사
+틱톡샵
+4050
+2030
+B&A
+USP
+SKU
+ROAS
+CRM
+DA
+NPD
+B2B
+D2C
+MCN
+RS
+공구`;
+async function loadTerms() { try { const d = await db.doc("settings/glossary").get(); const v = d && d.data ? d.data() : null; return (v && v.text) || DEFAULT_TERMS; } catch { return DEFAULT_TERMS; } }
+const meetingCtx = (d) => { if (!d) return ""; const ag = (d.agenda || []).map(a => a && a.title).filter(Boolean).join(" / "); return [d.title && "제목 " + d.title, d.mtype && "유형 " + d.mtype, ag && "안건 " + ag, d.memo && "메모 " + plainMd(d.memo).slice(0, 400)].filter(Boolean).join(" · "); };
+const txGaps = (t) => { const xs = []; let prev = null; for (const m of String(t || "").matchAll(/^\[((?:\d+:)?\d{1,2}:\d{2})\]/gm)) { const s = tsSec(m[1]); if (prev != null && s - prev[1] >= 150) xs.push(prev[0] + "~" + m[1]); prev = [m[1], s]; } return xs; };
 function renderRules() {
   const seg = h("div", { class: "seg" });
   const paint = () => seg.replaceChildren(...STYLES.map(s => h("button", { type: "button", "aria-pressed": String(defStyle() === s.k), onclick: async () => { try { await savePrefs({ style: s.k }); toast(`처음 선택될 방향: ${s.label}`); } catch { toast("저장하지 못했습니다"); } paint(); } }, s.label)));
@@ -1922,6 +1966,10 @@ function renderRules() {
   const ta = h("textarea", { class: "rules", "aria-label": "내 정리 기준", spellcheck: "false" }); ta.value = rulesText();
   const auto = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; };
   ta.addEventListener("input", auto);
+  const gt = h("textarea", { class: "rules", "aria-label": "음성 인식 용어집", spellcheck: "false" }); gt.value = DEFAULT_TERMS;
+  const gauto = () => { gt.style.height = "auto"; gt.style.height = gt.scrollHeight + "px"; };
+  gt.addEventListener("input", gauto); loadTerms().then(t => { gt.value = t; gauto(); });
+  const saveTerms = async () => { try { await db.doc("settings/glossary").set({ text: gt.value.trim() || DEFAULT_TERMS, updatedAt: Date.now() }); toast("용어집을 저장했습니다. 다음 대본부터 적용됩니다"); } catch { toast("용어집을 저장하지 못했습니다"); } };
   const save = async () => { try { await savePrefs({ rules: ta.value.trim() || DEFAULT_RULES }); toast("저장했습니다. 다음 정리부터 적용됩니다"); } catch { toast("저장하지 못했습니다"); } };
   pane.replaceChildren(h("div", { class: "tb lined" }, backBtn(), h("span", { class: "ttl" }, "정리 기준"), h("span", { class: "grow" }),
     h("button", { class: "tbtn", type: "button", style: "font-weight:500", onclick: () => { ta.value = DEFAULT_RULES; auto(); toast("기본값을 불러왔습니다. 저장을 눌러야 적용됩니다"); } }, "기본값"),
@@ -1929,8 +1977,10 @@ function renderRules() {
     h("div", { class: "scroll" }, h("div", { class: "paper" },
       h("p", { style: "color:var(--muted);font-size:14px;margin:16px 0 0" }, "✦ 정리할 때 AI가 가장 먼저 따르는 기준입니다. 원하는 방향대로 고치세요. 나에게만 적용됩니다."),
       h("div", { class: "sect-t" }, "처음 선택될 정리 방향"), seg,
-      h("div", { class: "sect-t" }, "내 정리 기준 · 회사 보고서 작성 지침(07)을 바탕으로 넣어 두었습니다"), ta)));
-  setTimeout(auto, 0);
+      h("div", { class: "sect-t" }, "내 정리 기준 · 회사 보고서 작성 지침(07)을 바탕으로 넣어 두었습니다"), ta,
+      h("div", { class: "sect-t" }, "음성 인식 용어집 · 사람 이름·제품·성분처럼 자주 틀리는 말을 한 줄에 하나씩 (모두 같이 씀)"), gt,
+      h("div", { style: "display:flex;justify-content:flex-end;margin:8px 0 24px" }, h("button", { class: "btn primary", type: "button", disabled: !canWrite, onclick: saveTerms }, "용어집 저장")))));
+  setTimeout(auto, 0); setTimeout(gauto, 0);
 }
 
 /* ---------- 아이디어 판 ---------- */
@@ -3178,7 +3228,10 @@ async function makeTranscript(auto, noChain) {
     const ppl = (M.id === mid ? M.data.people : []);
     const voices = await voicesFor(ppl);
     if (voices.length) prog(`목소리 샘플 ${voices.length}명과 함께 보내는 중…`);
-    const r = await MNW.transcribe(mid, { people: ppl, voices, onProgress: prog });
+    const terms = await loadTerms(), ctx = meetingCtx(M.id === mid ? M.data : S.meetings.find(x => x.id === mid));
+    const r = await MNW.transcribe(mid, { people: ppl, voices, terms, ctx, onProgress: prog });
+    const gaps = txGaps(r.text);
+    if (gaps.length) { try { await db.doc("meetings/" + mid).update({ txGaps: gaps }); } catch {} setTimeout(() => toast(`대본에 2분 넘게 비는 구간이 ${gaps.length}곳 있습니다 (${gaps.slice(0, 3).join(", ")}). 말이 없던 구간이 아니면 ‘정식 대본 다시 만들기’를 눌러 주세요`, 12000), 5500); }
     if (M.id !== mid) { await db.doc("transcripts/" + mid).set({ text: r.text.slice(0, MAX_TX), truncated: r.text.length > MAX_TX }); await db.doc("meetings/" + mid).update({ hasTranscript: true, txStatus: "done", updatedAt: Date.now() }); toast("정식 대본을 만들어 저장했습니다"); return; }
     M.tx = r.text; M.txEdit = false; await flushTx(); done = true;
     toast(r.truncated ? "대본이 길어 앞부분까지만 만들었습니다. 나머지는 ‘고치기’로 붙여 주세요" : "화자별 정식 대본을 넣었습니다. ‘화자 이름 바꾸기’로 이름을 붙이세요", 5000);

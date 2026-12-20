@@ -758,7 +758,7 @@ async function gemUpload(blob, mime, prog) {
   if (file.state && file.state !== "ACTIVE") throw new Error("AI가 녹음 파일을 열지 못했습니다");
   return file;
 }
-const AI_SEG_MS = window.__AI_SEG_MS || 25 * 60000;
+const AI_SEG_MS = window.__AI_SEG_MS || 12 * 60000; // 12/20: 25분 조각은 Flash가 중간 몇 분을 건너뛰는 일이 있어 12분으로 줄임
 function aiMime() { for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} } return ""; }
 function aiSegStart() {
   try {
@@ -789,17 +789,21 @@ W.transcribe = async function transcribe(mid, opt = {}) {
   if (blob.size > (window.__SEG_MIN || 18e6) && segs && segs.length) return transcribeSegs(segs, opt, GA, prog);
   if (blob.size > 70e6) throw Object.assign(new Error("녹음이 너무 길어(약 " + Math.round(blob.size / 1e6) + "MB) 한 번에 AI로 보낼 수 없습니다. 이 녹음은 자막과 메모로 ✦ 정리를 눌러 정리해 주세요. 다음 녹음부터는 녹음을 마친 화면에서 바로 대본을 만들면 나눠서 보냅니다"), { code: "too_big" });
   const mime = gemMime(blob.type);
-  const prompt = txPrompt(opt.people, "", voiceNames(opt));
+  const prompt = txPrompt(opt.people, "", voiceNames(opt), opt);
   const vp = voiceParts(opt);
   const body = (part) => ({ contents: [{ role: "user", parts: [...vp, part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
   return transcribeOne(blob, mime, body, opt, GA, prog);
 };
-function txPrompt(people, extra, vnames) {
+function txPrompt(people, extra, vnames, opt) {
   const ppl = (people || []).filter(Boolean), vn = (vnames || []).filter(Boolean);
+  const terms = String((opt && opt.terms) || "").split(/\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith("#")).slice(0, 300).join(", ");
+  const ctx = String((opt && opt.ctx) || "").trim().slice(0, 800);
   return `${extra || ""}이 녹음은 회의 녹음이다. 주로 한국어이고 영어가 섞여 있을 수 있다.
 들리는 그대로 받아 적어 대본을 만들어라.
 - 목소리로 화자를 구분해 "화자 1", "화자 2"처럼 번호를 붙인다. 같은 사람은 끝까지 같은 번호를 쓴다.
 ${ppl.length ? `- 참석자: ${ppl.join(", ")}. 대화 속에서 누구인지 분명할 때만 그 이름을 쓰고, 조금이라도 불확실하면 번호를 쓴다.\n` : ""}${vn.length ? `- 앞에 붙인 목소리 샘플(${vn.join(", ")})과 같은 목소리면 그 이름을 쓴다. 목소리가 샘플과 다르거나 확실하지 않으면 번호를 쓴다. 샘플 음성 자체는 받아 적지 않는다.\n` : ""}- 영어로 말한 부분은 영어 그대로 적는다. 번역하지 않는다.
+${ctx ? `- 회의 맥락(받아 적을 때 단어 판단에만 쓰고 대본에 옮기지 않는다): ${ctx}\n` : ""}${terms ? `- 회사 용어집: ${terms}\n  사람 이름·브랜드·제품·성분·업계 용어가 용어집 단어와 비슷하게 들리면 용어집 표기대로 적는다. 비슷한 소리의 흔한 단어(예: 상현님→상무님, 빗 형태→비청태)로 바꿔 적지 않는다.\n` : ""}- 한국어는 앞뒤 문맥상 뜻이 통하는 단어로 적는다. 소리만 비슷하고 뜻이 안 통하는 단어를 만들어 내지 않는다. 그래도 모르겠으면 (안 들림)으로 쓴다.
+- 녹음의 처음부터 끝까지 빠짐없이 적는다. 중간 구간을 건너뛰거나 줄이지 않는다.
 - 한 줄 형식: [mm:ss] 화자 1: 말한 내용   (1시간이 넘으면 [h:mm:ss])
 - 화자가 바뀌거나 30초쯤 지나면 줄을 바꾼다. 시각은 녹음 시작부터의 시간이다.
 - 알아들을 수 없는 부분은 (안 들림)으로 쓰고 추측해서 채우지 않는다. 요약하거나 다듬지 않는다. 말버릇(음, 어)은 빼도 된다.
@@ -810,7 +814,7 @@ async function transcribeSegs(segs, opt, GA, prog) {
   for (let i = 0; i < segs.length; i++) {
     const sg = segs[i], off = Math.round(sg.off / 1000);
     const pre = segs.length > 1 ? `[긴 회의를 ${segs.length}개로 나눈 것 중 ${i + 1}번째 부분이다. 시각은 이 부분의 시작을 00:00으로 적는다.]\n${tail ? "[앞 부분 대본의 끝 — 같은 목소리에는 같은 화자 번호를 이어서 쓴다]\n" + tail + "\n[여기까지가 앞 부분]\n" : ""}` : "";
-    const prompt = txPrompt(opt.people, pre, voiceNames(opt));
+    const prompt = txPrompt(opt.people, pre, voiceNames(opt), opt);
     const vp = voiceParts(opt);
     const body = (part) => ({ contents: [{ role: "user", parts: [...vp, part, { text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 65536, thinkingConfig: { thinkingBudget: 0 } } });
     const p2 = (t) => prog(`(${i + 1}/${segs.length}) ` + t);
