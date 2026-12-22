@@ -2312,7 +2312,7 @@ async function lvSuggest(d, btn, list, add) {
   if (!sample || btn.disabled) return;
   const segs = ivSegs(d).filter(x => x.qs.length);
   const blocks = segs.map(x => { const a = d.agenda[x.i];
-    const qs = String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).map(m => `  Q${m[1]}. ${m[2]}${a.ans && a.ans[lvKey(m[2])] ? "\n    → 메모: " + a.ans[lvKey(m[2])].trim().replace(/\n/g, " / ") : ""}`);
+    const qs = String(a.discuss || "").split("\n").map(l => { const q = ivQ(l); return q && [0, q.n, q.txt]; }).filter(Boolean).map(m => `  Q${m[1]}. ${m[2]}${a.ans && a.ans[lvKey(m[2])] ? "\n    → 메모: " + a.ans[lvKey(m[2])].trim().replace(/\n/g, " / ") : ""}`);
     const xq = arr(a.xq).filter(x => x.q.trim()).map(x => `  추가 Q. ${x.q}${x.m.trim() ? "\n    → 메모: " + x.m.trim().replace(/\n/g, " / ") : ""}`);
     return `[영역 ${x.i}] ${ivShortT(a.title)}\n${qs.concat(xq).join("\n")}`; }).join("\n");
   const tx = ((M.tx || "").slice(-5000) + " " + (LV.partial || "")).trim(), ok0 = new Set(segs.map(x => x.i));
@@ -2713,10 +2713,12 @@ function careerViz(t) {
   return h("div", { class: "cv" }, sum, h("div", { class: "cv-grid" }, ...lines, axis), leg);
 }
 const IVPAL = ["#1f3f8f"];
+// 면접 질문 줄: '**Q1. …**'(앱 형식)과 'Q1 …'(사전 준비 형식) 둘 다 읽음
+function ivQ(l) { const m = String(l).match(/^\s*(\*\*)?Q(\d+)(?:[.)]\s*|\s+)(.+?)\s*$/); if (!m) return null; let t = m[3]; if (m[1]) { if (!/\*\*$/.test(t)) return null; t = t.replace(/\*\*$/, "").trim(); } return t ? { n: m[2], txt: t } : null; }
 function ivSegs(d) {
   let k = 0; const out = [];
   arr(d.agenda).forEach((a, i) => { const m = str(a.title).match(/\((\d+)\s*분\)/); if (!m) return;
-    const qs = []; for (const l of String(a.discuss || "").split("\n")) { const q = l.match(/^\s*\*\*Q\d+[.)]?\s*(.+?)\*\*\s*$/); if (q) qs.push(q[1].replace(/[?？]\s*$/, "")); }
+    const qs = []; for (const l of String(a.discuss || "").split("\n")) { const q = ivQ(l); if (q) qs.push(q.txt.replace(/[?？]\s*$/, "")); }
     out.push({ i, k, min: +m[1], color: IVPAL[k++ % IVPAL.length], t: str(a.title).replace(/\s*\(\d+\s*분\).*$/, "").replace(/^\d+\.\s*/, ""), tags: (str(a.title).match(/\[([①-⑩]+)\]/) || [])[1] || "", qs }); });
   return out;
 }
@@ -2864,12 +2866,12 @@ function ivScript(a, ro) {
   for (const raw of String(a.discuss || "").replace(/\r/g, "").split("\n")) {
     if (!raw.trim()) continue;
     const ind = /^\s{2,}/.test(raw), l = raw.trim();
-    const qm = l.match(/^\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/);
-    if (qm) { const txt = qm[2], k = lvKey(txt);
-      q = { n: qm[1], txt, k, subs: [] }; out.push(q); continue; }
-    if (q && (ind || /^[-•]\s/.test(l)) && !/^>/.test(l)) { q.subs.push(l.replace(/^[-•·]\s*/, "")); continue; }
-    if (!q && ind) { out.push({ note: l.replace(/^[-•·]\s*/, "").replace(/^\*\(?|\)?\*$/g, "") }); continue; }
-    q = null; out.push({ say: l.replace(/^>\s?/, ""), quote: /^>/.test(l) });
+    const qm = ivQ(l);
+    if (qm) { const txt = qm.txt, k = lvKey(txt);
+      q = { n: qm.n, txt, k, subs: [] }; out.push(q); continue; }
+    if (q && (ind || /^[-•└]\s/.test(l)) && !/^>/.test(l)) { q.subs.push(l.replace(/^[-•·└]\s*/, "")); continue; }
+    if (!q && ind) { out.push({ note: l.replace(/^[-•·└]\s*/, "").replace(/^\*\(?|\)?\*$/g, "") }); continue; }
+    q = null; out.push({ say: l.replace(/^>\s?/, "").replace(/^말하기\s*[:：]\s*/, ""), quote: /^>/.test(l) });
   }
   const qn = out.filter(x => x.txt).length; if (!qn) return null;
   const rows = out.map(x => {
@@ -2939,7 +2941,7 @@ function meetingDigest(withTx = true) {
     if (!a.title && !a.discuss && !a.decision && !a.todos.length) return;
     L.push("", `안건 ${i + 1}. ${a.title || "(제목 없음)"}`);
     if (a.discuss.trim()) L.push("논의:", a.discuss.trim());
-    const am = a.ans && Object.keys(a.ans).length ? String(a.discuss || "").split("\n").map(l => l.match(/^\s*\*\*Q(\d+)[.)]?\s*(.+?)\*\*\s*$/)).filter(Boolean).filter(m => a.ans[lvKey(m[2])]) : [];
+    const am = a.ans && Object.keys(a.ans).length ? String(a.discuss || "").split("\n").map(l => { const q = ivQ(l); return q && [0, q.n, q.txt]; }).filter(Boolean).filter(m => a.ans[lvKey(m[2])]) : [];
     if (am.length) L.push("면접관 답변 메모(면접 중 직접 적음 — 대본과 함께 근거로 사용):", ...am.map(m => `Q${m[1]}. ${m[2]} → ${a.ans[lvKey(m[2])].trim()}`));
     const xq = arr(a.xq).filter(x => x.q.trim() || x.m.trim());
     if (xq.length) L.push("면접관이 즉석에서 더 물어본 질문(대본에 없음 — 답변 메모와 함께 근거로 사용):", ...xq.map(x => `추가 Q. ${x.q.trim() || "(질문 미기재)"} → ${x.m.trim() || "(메모 없음)"}`));
