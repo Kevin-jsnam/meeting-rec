@@ -691,14 +691,25 @@ async function upAudio(s, blob, interactive) {
 W.hasAudio = (mid) => !!mid && ((W.lastBlob && W.lastBlobMid === mid) || !!(live("meetings/" + mid) || {}).audioId);
 async function audioFor(mid) {
   if (W.lastBlob && W.lastBlobMid === mid) return W.lastBlob;
+  if (W._ab && W._ab.mid === mid) return W._ab.blob;
   const m = live("meetings/" + mid) || {};
   if (!m.audioId) throw Object.assign(new Error("이 회의에 올린 녹음 파일이 없습니다"), { code: "no_audio" });
   const tok = await getToken(true);
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(m.audioId)}?alt=media`, { headers: { Authorization: "Bearer " + tok } });
   if (!r.ok) throw new Error("드라이브에서 녹음 파일을 읽지 못했습니다 (" + r.status + ")");
   const b = await r.blob();
-  return b.type && b.type !== "application/octet-stream" ? b : new Blob([b], { type: /\.webm$/i.test(m.audioName || "") ? "audio/webm" : "audio/mp4" });
+  const out = b.type && b.type !== "application/octet-stream" ? b : new Blob([b], { type: /\.webm$/i.test(m.audioName || "") ? "audio/webm" : "audio/mp4" });
+  W._ab = { mid, blob: out }; // 화자 지정 듣기·목소리 샘플이 같은 녹음을 여러 번 받지 않게(마지막 1건만)
+  return out;
 }
+/* 화자 지정 화면에서 구간 듣기용 주소 (12/23) */
+W.audioURL = async function audioURL(mid) {
+  const b = await audioFor(mid);
+  if (W._au && W._au.mid === mid && W._au.b === b) return W._au.url;
+  if (W._au) URL.revokeObjectURL(W._au.url);
+  W._au = { mid, b, url: URL.createObjectURL(b) };
+  return W._au.url;
+};
 /* 목소리 샘플 (2026-12-06): 회의 녹음에서 한 사람이 말한 구간을 잘라 저장해 두고, 다음 대본을 만들 때 함께 보낸다 */
 W.voiceClip = async function voiceClip(mid, start, dur) {
   const blob = await audioFor(mid);

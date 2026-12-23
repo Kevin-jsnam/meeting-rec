@@ -3176,6 +3176,7 @@ function drawPanel() {
   if (!M.panel) { P.replaceChildren(); return; }
   const head = h("div", { class: "tp-h" }, h("b", {}, "대본"), TX.st && TX.mid === M.id ? h("span", { class: "tx-st", style: "margin-left:8px;font-size:12px;color:var(--fg2)" }, TX.st) : null, h("span", { class: "grow" }),
     canTranscribe() ? h("button", { type: "button", class: "lnk", disabled: TX.busy, onclick: makeTranscript }, "정식 대본 만들기") : null,
+    M.tx && !M.txEdit && canWrite && !liveHere() ? h("button", { type: "button", class: "lnk", onclick: speakerSheet }, "화자 지정") : null,
     M.tx && !M.txEdit && canWrite && !liveHere() ? h("button", { type: "button", class: "lnk", onclick: () => { M.txEdit = true; drawPanel(); } }, "고치기") : null,
     h("button", { type: "button", class: "lnk", onclick: () => togglePanel(false) }, "숨기기"));
   if ((M.txEdit || !M.tx) && !liveHere()) {
@@ -3194,7 +3195,7 @@ function drawPanel() {
   const cnt = {}; turns.forEach(t => { if (t.who) cnt[t.who] = (cnt[t.who] || 0) + t.say.length; }); const tot = Object.values(cnt).reduce((a, b) => a + b, 0) || 1;
   const q = h("input", { type: "search", class: "tp-q", placeholder: "대본에서 검색", value: M.txQ, "aria-label": "대본 검색", oninput: (e) => { M.txQ = e.target.value.trim(); drawList(); } });
   const target = h("select", { class: "tp-target", "aria-label": "넣을 안건", onchange: (e) => { M.sel = +e.target.value; markSel(); } }, ...M.data.agenda.map((a, i) => h("option", { value: i, selected: i === M.sel }, `${i + 1}. ${a.title || "제목 없는 안건"}`)));
-  const rename = who.length ? h("details", { class: "tp-ren" }, h("summary", {}, "화자 이름 바꾸기"), h("button", { type: "button", class: "lnk", style: "font-size:12px;margin:2px 0 4px", onclick: (e) => voiceMenu(e.currentTarget) }, "기억한 목소리 보기"), ...who.map(w => h("label", {}, h("span", { class: "dot2", style: `background:${col(w)}` }), h("input", { type: "text", value: w, "aria-label": w + " 이름", disabled: !canWrite, onchange: (e) => renameSpeaker(w, e.target.value.trim()) })))) : null;
+  const rename = who.length ? h("details", { class: "tp-ren" }, h("summary", {}, "화자 이름 바꾸기"), canWrite ? h("button", { type: "button", class: "lnk", style: "font-size:12px;margin:2px 8px 4px 0", onclick: speakerSheet }, "듣고 지정하기") : null, h("button", { type: "button", class: "lnk", style: "font-size:12px;margin:2px 0 4px", onclick: (e) => voiceMenu(e.currentTarget) }, "기억한 목소리 보기"), ...who.map(w => h("label", {}, h("span", { class: "dot2", style: `background:${col(w)}` }), h("input", { type: "text", value: w, "aria-label": w + " 이름", disabled: !canWrite, onchange: (e) => renameSpeaker(w, e.target.value.trim()) })))) : null;
   const list = h("div", { class: "tp-list" });
   const drawList = () => {
     const xs = turns.filter(t => !M.txQ || (t.say + t.who).includes(M.txQ));
@@ -3353,13 +3354,14 @@ async function voicesFor(people) {
   return pick.map(v => ({ name: v.name, clips: (v.clips || []).slice(-2) }));
 }
 const tsSec = (ts) => String(ts).split(":").map(Number).reduce((a, x) => a * 60 + x, 0);
-async function learnVoice(mid, name) {
+async function learnVoice(mid, name, pref) {
   if (!name || /^화자\s*\d+$/.test(name) || !(window.MNW && MNW.voiceClip && MNW.hasAudio && MNW.hasAudio(mid))) return;
   const L = String(M.tx).split("\n").map(l => l.match(/^\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*([^:\]]{1,20}?)\s*[:：]\s*(.+)$/)).filter(Boolean).map(m => ({ t: tsSec(m[1]), who: m[2].trim(), say: m[3] }));
   const segs = [];
   L.forEach((x, i) => { if (x.who !== name) return; const nx = L[i + 1]; const d = (nx ? nx.t : x.t + 12) - x.t; if (d >= 5) segs.push({ s: x.t + 0.3, d: Math.min(d - 0.6, 14), len: x.say.length }); });
   if (!segs.length) return;
-  segs.sort((a, b) => b.d - a.d || b.len - a.len);
+  const pf = new Set((pref || []).map(x => x + 0.3));
+  segs.sort((a, b) => (pf.has(b.s) - pf.has(a.s)) || b.d - a.d || b.len - a.len);
   const want = segs.slice(0, 2);
   toast(`‘${name}’ 목소리 샘플을 저장하는 중… (약 ${Math.round(want.reduce((a, x) => a + x.d, 0))}초)`, 4000);
   const clips = [];
@@ -3383,6 +3385,98 @@ function renameSpeaker(old, nw) {
   M.tx = M.tx.split("\n").map(l => l.replace(re, "$1" + nw + "$2")).join("\n");
   if (!M.data.people.includes(nw) && !/^화자\s*\d+$/.test(nw)) M.data.people.push(nw), schedMeeting(), buildForm();
   flushTx(); drawPanel();
+}
+/* 12/23 화자 지정: 화자별 목소리를 들어 보고 이름을 붙이고, 잘못 붙은 줄은 줄마다 고친 뒤 '한 번에 적용'
+   적용 = 대본 이름 바꾸기 + 참석자 칸 추가 + 이름 붙인 사람 목소리 기억 + (선택) 회의록 다시 정리 */
+const SP = { player: null, playing: null, tm: 0, heard: new Set() };
+function spkStop() { clearTimeout(SP.tm); if (SP.player) { try { SP.player.pause(); } catch {} } if (SP.playing) { SP.playing.classList.remove("on"); SP.playing.textContent = "▶"; } SP.playing = null; }
+async function spkPlay(btn, t) {
+  if (SP.playing === btn) { spkStop(); return; }
+  spkStop();
+  if (!(window.MNW && MNW.audioURL && MNW.hasAudio && MNW.hasAudio(M.id))) { toast("이 회의에는 들을 녹음 파일이 없습니다"); return; }
+  SP.playing = btn; btn.classList.add("on"); btn.textContent = "…";
+  try {
+    const url = await MNW.audioURL(M.id);
+    if (!SP.player) SP.player = new Audio();
+    if (SP.player.dataset.u !== url) { SP.player.dataset.u = url; SP.player.src = url; await new Promise((ok, no) => { SP.player.onloadedmetadata = ok; SP.player.onerror = () => no(new Error("녹음을 열지 못했습니다")); setTimeout(ok, 20000); }); }
+    if (SP.playing !== btn) return;
+    if (isFinite(SP.player.duration) && t.s >= SP.player.duration) { toast("이 구간은 녹음 파일 밖입니다(이어 녹음한 다른 조각)", 4000); spkStop(); return; }
+    SP.player.currentTime = Math.max(0, t.s - 0.3);
+    await SP.player.play(); btn.textContent = "■"; SP.heard.add(t.i);
+    SP.tm = setTimeout(() => { if (SP.playing === btn) spkStop(); }, Math.max(2, Math.min(t.e - t.s + 0.6, 20)) * 1000);
+  } catch (err) { toast((err && err.message) || "재생하지 못했습니다"); spkStop(); }
+}
+async function speakerSheet() {
+  if (!M.id || !M.tx.trim() || !canWrite) return;
+  closePop(); spkStop(); SP.heard = new Set();
+  const mid = M.id, lines = String(M.tx).split("\n"), T = [];
+  lines.forEach((l, i) => { const m = l.match(TURN_RE); if (m && m[2]) T.push({ i, ts: m[1] || "", s: m[1] ? tsSec(m[1]) : null, who: m[2].trim(), say: m[3].trim() }); });
+  T.forEach((t, k) => { if (t.s == null) return; const nx = T.slice(k + 1).find(x => x.s != null && x.s > t.s); t.e = nx ? nx.s : t.s + 12; });
+  if (!T.length) { toast("‘[00:00] 이름: 말’ 형식의 대본이 있어야 화자를 지정할 수 있습니다"); return; }
+  const labels = [...new Set(T.map(t => t.who))];
+  const ren = Object.fromEntries(labels.map(w => [w, w])), fix = new Map();
+  const audio = !!(window.MNW && MNW.hasAudio && MNW.hasAudio(mid));
+  const known = (await loadVoices()).map(v => v.name);
+  const dl = h("datalist", { id: "spk-names" }, ...[...new Set([...(M.data.people || []).filter(Boolean), ...known])].map(n => h("option", { value: n })));
+  const col = (w) => `var(--s${(labels.indexOf(w) % 6) + 1})`;
+  const nameOf = (w) => (ren[w] || "").trim() || w;
+  const whoOf = (t) => fix.has(t.i) ? fix.get(t.i) : t.who;
+  let filt = "";
+  const play = (t) => audio && t.s != null ? h("button", { type: "button", class: "sp-play", "aria-label": `${t.ts} 듣기`, onclick: (e) => { e.stopPropagation(); spkPlay(e.currentTarget, t); } }, "▶") : h("span", { class: "sp-play off" });
+  const cards = h("div", { class: "sp-cards" }), rows = h("div", { class: "sp-rows" }), fsel = h("select", { class: "sp-f", "aria-label": "볼 화자", onchange: (e) => { filt = e.target.value; drawRows(); } });
+  const drawCards = () => {
+    const tot = T.reduce((a, t) => a + t.say.length, 0) || 1;
+    cards.replaceChildren(...labels.map(w => {
+      const mine = T.filter(t => whoOf(t) === w), share = Math.round(mine.reduce((a, t) => a + t.say.length, 0) / tot * 100);
+      const best = mine.filter(t => t.s != null).sort((a, b) => Math.min(b.e - b.s, 15) - Math.min(a.e - a.s, 15) || b.say.length - a.say.length).slice(0, 3);
+      return h("div", { class: "sp-card" },
+        h("div", { class: "sp-ch" }, h("span", { class: "dot2", style: `background:${col(w)}` }), h("span", { class: "sp-lab" }, w), h("span", { class: "sp-n" }, `${mine.length}줄 · ${share}%`),
+          h("input", { type: "text", list: "spk-names", value: ren[w], placeholder: "이름", "aria-label": w + " 이름", oninput: (e) => { ren[w] = e.target.value; refreshSel(); } }),
+          h("button", { type: "button", class: "lnk", onclick: () => { filt = w; fsel.value = w; drawRows(); } }, "줄 보기")),
+        ...(best.length ? best.map(t => h("div", { class: "sp-ex" }, play(t), h("span", { class: "ts" }, t.ts), h("span", { class: "say" }, t.say.slice(0, 90)))) : [h("p", { class: "hint" }, "들어 볼 수 있는 줄이 없습니다")]));
+    }));
+  };
+  const optSel = (t) => { const s = h("select", { "aria-label": "이 줄 화자", onchange: (e) => { const v = e.target.value; if (v === "+") { let k = 1; while (labels.includes("화자 " + k)) k++; const nw = "화자 " + k; labels.push(nw); ren[nw] = nw; fix.set(t.i, nw); drawCards(); drawRows(); return; } v === t.who ? fix.delete(t.i) : fix.set(t.i, v); drawCards(); drawRows(); } },
+    ...labels.map(w => h("option", { value: w, selected: whoOf(t) === w }, nameOf(w))), h("option", { value: "+" }, "+ 새 화자")); return s; };
+  const drawRows = () => {
+    fsel.replaceChildren(h("option", { value: "" }, "모든 줄"), ...labels.map(w => h("option", { value: w, selected: filt === w }, nameOf(w) + " 줄만")));
+    const xs = T.filter(t => !filt || whoOf(t) === filt);
+    rows.replaceChildren(...xs.map(t => h("div", { class: "sp-row" + (fix.has(t.i) ? " fixed" : "") }, play(t), h("span", { class: "ts" }, t.ts), optSel(t), h("span", { class: "say" }, t.say))));
+  };
+  const refreshSel = () => { rows.querySelectorAll(".sp-row select").forEach(s => [...s.options].forEach(o => { if (o.value !== "+") o.textContent = nameOf(o.value); })); [...fsel.options].forEach(o => { if (o.value) o.textContent = nameOf(o.value) + " 줄만"; }); };
+  const learnC = h("input", { type: "checkbox", checked: audio }), reorgC = h("input", { type: "checkbox", checked: true });
+  const close = () => { spkStop(); ov.remove(); document.removeEventListener("keydown", esc); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  const apply = async () => {
+    if (M.id !== mid) { close(); return; }
+    const reOf = (old) => new RegExp("^(\\s*(?:\\[[^\\]]+\\]\\s*)?)" + old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s*[:：])");
+    const out = lines.slice(); let n = 0; const got = {};
+    T.forEach(t => { const nw = nameOf(whoOf(t)); (got[nw] = got[nw] || []).push(t); if (nw !== t.who) { out[t.i] = out[t.i].replace(reOf(t.who), "$1" + nw.replace(/\$/g, "$$$$") + "$2"); n++; } });
+    const named = Object.keys(got).filter(x => !/^화자\s*\d+$/.test(x));
+    if (!n && !learnC.checked) { close(); toast("바뀐 것이 없습니다"); return; }
+    close();
+    M.tx = out.join("\n"); M.txEdit = false;
+    named.forEach(x => { if (!M.data.people.includes(x)) M.data.people.push(x); });
+    schedMeeting(); buildForm(); await flushTx(); drawPanel();
+    toast(`화자 ${n}줄을 바꿨습니다`, 3000);
+    if (learnC.checked && audio) for (const x of named) {
+      if (M.id !== mid) break;
+      // 사용자가 직접 들어 본 줄·직접 고친 줄을 먼저 샘플로 쓴다
+      const pref = got[x].filter(t => SP.heard.has(t.i) || fix.has(t.i)).map(t => t.s);
+      try { await learnVoice(mid, x, pref); } catch (e) { console.warn("learn", e); }
+    }
+    if (reorgC.checked && M.id === mid && N.id === mid && !N.busy) { const ty = M.data.mtype || "일반 회의"; toast(`바뀐 화자로 ‘${ty}’ 회의록을 다시 정리합니다`, 3500); runOrganize((TYPE_RULES[ty] || {}).style); }
+  };
+  const ov = h("div", { class: "sp-ov", onpointerdown: (e) => { if (e.target === ov) close(); } },
+    h("div", { class: "sp-box", role: "dialog", "aria-label": "화자 지정" },
+      h("div", { class: "sp-h" }, h("b", {}, "화자 지정"), h("span", { class: "hint" }, audio ? "▶로 목소리를 듣고 이름을 적으세요. 잘못 붙은 줄은 아래에서 줄마다 바꿉니다." : "녹음 파일이 없어 듣기는 안 됩니다. 이름 바꾸기와 줄 고치기만 됩니다."), h("span", { class: "grow" }), h("button", { type: "button", class: "lnk", onclick: close }, "닫기")),
+      dl, cards,
+      h("div", { class: "sp-rh" }, h("b", {}, "줄마다 고치기"), fsel),
+      rows,
+      h("div", { class: "sp-f2" }, h("label", {}, learnC, " 이름 붙인 사람 목소리 기억하기"), h("label", {}, reorgC, " 적용 후 회의록 다시 정리"), h("span", { class: "grow" }),
+        h("button", { type: "button", class: "btn", onclick: close }, "취소"), h("button", { type: "button", class: "btn primary", onclick: apply }, "한 번에 적용"))));
+  document.body.append(ov); document.addEventListener("keydown", esc);
+  drawCards(); drawRows();
 }
 function turnMenu(anchor, t) {
   if (!canWrite) return;
