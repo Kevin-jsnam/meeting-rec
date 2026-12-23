@@ -3346,8 +3346,10 @@ async function loadVoices() { try { const s = await db.collection("voices").get(
 async function voicesFor(people) {
   const all = await loadVoices(); if (!all.length) return [];
   const ppl = (people || []).filter(Boolean);
+  // 12/23: 참석자에 없는 사람의 샘플까지 보내면 AI가 그 이름을 다른 사람에게 붙임(12/22 국내본부 '남정수' 오표기) → 참석자 칸에 적힌 사람 샘플만
   const hit = ppl.length ? all.filter(v => ppl.includes(v.name)) : [];
-  const pick = (hit.length ? hit : all).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 8);
+  if (!hit.length) return [];
+  const pick = hit.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 8);
   return pick.map(v => ({ name: v.name, clips: (v.clips || []).slice(-2) }));
 }
 const tsSec = (ts) => String(ts).split(":").map(Number).reduce((a, x) => a * 60 + x, 0);
