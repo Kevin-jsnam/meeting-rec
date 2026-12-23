@@ -3417,6 +3417,11 @@ async function speakerSheet() {
   const ren = Object.fromEntries(labels.map(w => [w, w])), fix = new Map();
   const audio = !!(window.MNW && MNW.hasAudio && MNW.hasAudio(mid));
   const known = (await loadVoices()).map(v => v.name);
+  // 12/23: 목소리 대조로 '헷갈리는 줄'을 따로 모아 둔 문서(spkcheck/<회의 id>) — 줄은 시각+앞 글자로 찾음
+  let chk = [];
+  try { const cs = await db.doc("spkcheck/" + mid).get(); chk = cs.exists ? (cs.data().items || []) : []; } catch {}
+  const Q = new Map();
+  chk.forEach(c => { const t = T.find(x => x.ts === c.ts && x.say.startsWith(String(c.say || "").slice(0, 8))) || T.find(x => x.ts === c.ts); if (t && !Q.has(t.i)) Q.set(t.i, c); });
   const dl = h("datalist", { id: "spk-names" }, ...[...new Set([...(M.data.people || []).filter(Boolean), ...known])].map(n => h("option", { value: n })));
   const col = (w) => `var(--s${(labels.indexOf(w) % 6) + 1})`;
   const nameOf = (w) => (ren[w] || "").trim() || w;
@@ -3428,7 +3433,7 @@ async function speakerSheet() {
     const tot = T.reduce((a, t) => a + t.say.length, 0) || 1;
     cards.replaceChildren(...labels.map(w => {
       const mine = T.filter(t => whoOf(t) === w), share = Math.round(mine.reduce((a, t) => a + t.say.length, 0) / tot * 100);
-      const best = mine.filter(t => t.s != null).sort((a, b) => Math.min(b.e - b.s, 15) - Math.min(a.e - a.s, 15) || b.say.length - a.say.length).slice(0, 3);
+      const best = mine.filter(t => t.s != null && !Q.has(t.i)).sort((a, b) => Math.min(b.e - b.s, 15) - Math.min(a.e - a.s, 15) || b.say.length - a.say.length).slice(0, 3);
       return h("div", { class: "sp-card" },
         h("div", { class: "sp-ch" }, h("span", { class: "dot2", style: `background:${col(w)}` }), h("span", { class: "sp-lab" }, w), h("span", { class: "sp-n" }, `${mine.length}줄 · ${share}%`),
           h("input", { type: "text", list: "spk-names", value: ren[w], placeholder: "이름", "aria-label": w + " 이름", oninput: (e) => { ren[w] = e.target.value; refreshSel(); } }),
@@ -3439,9 +3444,9 @@ async function speakerSheet() {
   const optSel = (t) => { const s = h("select", { "aria-label": "이 줄 화자", onchange: (e) => { const v = e.target.value; if (v === "+") { let k = 1; while (labels.includes("화자 " + k)) k++; const nw = "화자 " + k; labels.push(nw); ren[nw] = nw; fix.set(t.i, nw); drawCards(); drawRows(); return; } v === t.who ? fix.delete(t.i) : fix.set(t.i, v); drawCards(); drawRows(); } },
     ...labels.map(w => h("option", { value: w, selected: whoOf(t) === w }, nameOf(w))), h("option", { value: "+" }, "+ 새 화자")); return s; };
   const drawRows = () => {
-    fsel.replaceChildren(h("option", { value: "" }, "모든 줄"), ...labels.map(w => h("option", { value: w, selected: filt === w }, nameOf(w) + " 줄만")));
-    const xs = T.filter(t => !filt || whoOf(t) === filt);
-    rows.replaceChildren(...xs.map(t => h("div", { class: "sp-row" + (fix.has(t.i) ? " fixed" : "") }, play(t), h("span", { class: "ts" }, t.ts), optSel(t), h("span", { class: "say" }, t.say))));
+    fsel.replaceChildren(h("option", { value: "" }, "모든 줄"), ...(Q.size ? [h("option", { value: "?", selected: filt === "?" }, `헷갈리는 줄 (${Q.size})`)] : []), ...labels.map(w => h("option", { value: w, selected: filt === w }, nameOf(w) + " 줄만")));
+    const xs = T.filter(t => filt === "?" ? Q.has(t.i) : (!filt || whoOf(t) === filt));
+    rows.replaceChildren(...xs.map(t => h("div", { class: "sp-row" + (fix.has(t.i) ? " fixed" : "") + (Q.has(t.i) ? " q" : "") }, play(t), h("span", { class: "ts" }, t.ts), optSel(t), h("span", { class: "say" }, t.say, Q.has(t.i) ? h("span", { class: "sp-q" }, Q.get(t.i).note || "확인 필요") : ""))));
   };
   const refreshSel = () => { rows.querySelectorAll(".sp-row select").forEach(s => [...s.options].forEach(o => { if (o.value !== "+") o.textContent = nameOf(o.value); })); [...fsel.options].forEach(o => { if (o.value) o.textContent = nameOf(o.value) + " 줄만"; }); };
   const learnC = h("input", { type: "checkbox", checked: audio }), reorgC = h("input", { type: "checkbox", checked: true });
@@ -3449,6 +3454,8 @@ async function speakerSheet() {
   const esc = (e) => { if (e.key === "Escape") close(); };
   const apply = async () => {
     if (M.id !== mid) { close(); return; }
+    // 들어 봤거나 고친 '헷갈리는 줄'은 확인한 것으로 보고 목록에서 뺀다
+    if (Q.size) { const done = new Set([...Q.keys()].filter(i => SP.heard.has(i) || fix.has(i))); if (done.size) { const left = chk.filter(c => { const k = [...Q.entries()].find(([, v]) => v === c); return !k || !done.has(k[0]); }); db.doc("spkcheck/" + mid).set({ items: left, at: Date.now() }).catch(() => {}); } }
     const reOf = (old) => new RegExp("^(\\s*(?:\\[[^\\]]+\\]\\s*)?)" + old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s*[:：])");
     const out = lines.slice(); let n = 0; const got = {};
     T.forEach(t => { const nw = nameOf(whoOf(t)); (got[nw] = got[nw] || []).push(t); if (nw !== t.who) { out[t.i] = out[t.i].replace(reOf(t.who), "$1" + nw.replace(/\$/g, "$$$$") + "$2"); n++; } });
@@ -3471,7 +3478,7 @@ async function speakerSheet() {
     h("div", { class: "sp-box", role: "dialog", "aria-label": "화자 지정" },
       h("div", { class: "sp-h" }, h("b", {}, "화자 지정"), h("span", { class: "hint" }, audio ? "▶로 목소리를 듣고 이름을 적으세요. 잘못 붙은 줄은 아래에서 줄마다 바꿉니다." : "녹음 파일이 없어 듣기는 안 됩니다. 이름 바꾸기와 줄 고치기만 됩니다."), h("span", { class: "grow" }), h("button", { type: "button", class: "lnk", onclick: close }, "닫기")),
       dl, cards,
-      h("div", { class: "sp-rh" }, h("b", {}, "줄마다 고치기"), fsel),
+      h("div", { class: "sp-rh" }, h("b", {}, "줄마다 고치기"), fsel, Q.size ? h("button", { type: "button", class: "lnk", onclick: () => { filt = "?"; drawRows(); } }, `목소리로 다시 볼 줄 ${Q.size}개 보기`) : ""),
       rows,
       h("div", { class: "sp-f2" }, h("label", {}, learnC, " 이름 붙인 사람 목소리 기억하기"), h("label", {}, reorgC, " 적용 후 회의록 다시 정리"), h("span", { class: "grow" }),
         h("button", { type: "button", class: "btn", onclick: close }, "취소"), h("button", { type: "button", class: "btn primary", onclick: apply }, "한 번에 적용"))));
