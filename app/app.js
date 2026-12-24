@@ -3425,6 +3425,8 @@ async function speakerSheet() {
   const dl = h("datalist", { id: "spk-names" }, ...[...new Set([...(M.data.people || []).filter(Boolean), ...known])].map(n => h("option", { value: n })));
   const col = (w) => `var(--s${(labels.indexOf(w) % 6) + 1})`;
   const nameOf = (w) => (ren[w] || "").trim() || w;
+  // 12/24: 이 회의 화자 목록에 없는 사람도 줄마다 고를 수 있게 — 기억한 목소리·이 회의 참석자·다른 회의 참석자
+  const otherNames = [...new Set([...(M.data.people || []), ...known, ...S.meetings.flatMap(x => x.people || [])].map(n => String(n || "").trim()).filter(n => n && !/^화자\s*\d+$/.test(n)))].sort((a, b) => a.localeCompare(b, "ko"));
   const whoOf = (t) => fix.has(t.i) ? fix.get(t.i) : t.who;
   let filt = "";
   const play = (t) => audio && t.s != null ? h("button", { type: "button", class: "sp-play", "aria-label": `${t.ts} 듣기`, onclick: (e) => { e.stopPropagation(); spkPlay(e.currentTarget, t); } }, "▶") : h("span", { class: "sp-play off" });
@@ -3441,8 +3443,8 @@ async function speakerSheet() {
         ...(best.length ? best.map(t => h("div", { class: "sp-ex" }, play(t), h("span", { class: "ts" }, t.ts), h("span", { class: "say" }, t.say.slice(0, 90)))) : [h("p", { class: "hint" }, "들어 볼 수 있는 줄이 없습니다")]));
     }));
   };
-  const optSel = (t) => { const s = h("select", { "aria-label": "이 줄 화자", onchange: (e) => { const v = e.target.value; if (v === "+") { let k = 1; while (labels.includes("화자 " + k)) k++; const nw = "화자 " + k; labels.push(nw); ren[nw] = nw; fix.set(t.i, nw); drawCards(); drawRows(); return; } v === t.who ? fix.delete(t.i) : fix.set(t.i, v); drawCards(); drawRows(); } },
-    ...labels.map(w => h("option", { value: w, selected: whoOf(t) === w }, nameOf(w))), h("option", { value: "+" }, "+ 새 화자")); return s; };
+  const optSel = (t) => { const s = h("select", { "aria-label": "이 줄 화자", onchange: (e) => { const v = e.target.value; if (v.startsWith("=")) { const nm = v.slice(1); if (!labels.includes(nm)) { labels.push(nm); ren[nm] = nm; } fix.set(t.i, nm); drawCards(); drawRows(); return; } if (v === "+") { let k = 1; while (labels.includes("화자 " + k)) k++; const nw = "화자 " + k; labels.push(nw); ren[nw] = nw; fix.set(t.i, nw); drawCards(); drawRows(); return; } v === t.who ? fix.delete(t.i) : fix.set(t.i, v); drawCards(); drawRows(); } },
+    ...labels.map(w => h("option", { value: w, selected: whoOf(t) === w }, nameOf(w))), (() => { const used = new Set(labels.map(nameOf)); const xs = otherNames.filter(n => !used.has(n)); return xs.length ? h("optgroup", { label: "다른 이름 (기억한 목소리·참석자)" }, ...xs.map(n => h("option", { value: "=" + n }, n))) : null; })(), h("option", { value: "+" }, "+ 새 화자")); return s; };
   const drawRows = () => {
     fsel.replaceChildren(h("option", { value: "" }, "모든 줄"), ...(Q.size ? [h("option", { value: "?", selected: filt === "?" }, `헷갈리는 줄 (${Q.size})`)] : []), ...labels.map(w => h("option", { value: w, selected: filt === w }, nameOf(w) + " 줄만")));
     const xs = T.filter(t => filt === "?" ? Q.has(t.i) : (!filt || whoOf(t) === filt));
