@@ -947,6 +947,19 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .sp-row.fixed { background: #fff8d6; }
 .sp-q { display: inline-block; margin-left: 8px; font-size: 11.5px; color: #b3261e; border: 1px solid #f0c4c0; border-radius: 5px; padding: 0 5px; white-space: nowrap; }
 .sp-f { font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; background: var(--bg); }
+/* 12/24: 화자 지정 카드가 옆 카드로 넘치던 문제 — 카드 폭 안에 가두고 머리줄은 접어 내림 */
+.sp-box *, .sp-box *::before, .sp-box *::after { box-sizing: border-box; }
+.sp-cards { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); overflow-x: hidden; }
+.sp-card { min-width: 0; overflow: hidden; align-content: start; }
+.sp-ch { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+.sp-ch input { flex: 1 1 120px; width: auto; max-width: 100%; }
+.sp-ch .lnk { flex: 0 0 auto; padding: 2px 4px; font-size: 14px; }
+.sp-ex { min-width: 0; }
+.sp-ex .say { flex: 1 1 auto; min-width: 0; }
+.sp-ex .ts { flex: 0 0 auto; }
+.sp-box .sp-play { flex: 0 0 28px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+.sp-row { min-width: 0; }
+.sp-row > span:last-child { min-width: 0; flex: 1 1 auto; }
 </style>
 </head>
 <body>
@@ -991,7 +1004,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612241300"></script>
-<script src="app.js?v=202612241300"></script>
+<script src="shim.js?v=202612241500"></script>
+<script src="app.js?v=202612241500"></script>
 </body>
 </html>
