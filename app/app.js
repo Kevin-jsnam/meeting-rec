@@ -3455,7 +3455,7 @@ async function speakerSheet() {
   const apply = async () => {
     if (M.id !== mid) { close(); return; }
     // 들어 봤거나 고친 '헷갈리는 줄'은 확인한 것으로 보고 목록에서 뺀다
-    if (Q.size) { const done = new Set([...Q.keys()].filter(i => SP.heard.has(i) || fix.has(i))); if (done.size) { const left = chk.filter(c => { const k = [...Q.entries()].find(([, v]) => v === c); return !k || !done.has(k[0]); }); db.doc("spkcheck/" + mid).set({ items: left, at: Date.now() }).catch(() => {}); } }
+    if (Q.size) { const done = new Set([...Q.keys()].filter(i => SP.heard.has(i) || fix.has(i))); if (done.size) { const left = chk.filter(c => { const k = [...Q.entries()].find(([, v]) => v === c); return !k || !done.has(k[0]); }); db.doc("spkcheck/" + mid).set({ items: left, at: Date.now() }).catch(() => {}); if (SPK) { if (left.length) SPK[mid] = left.length; else delete SPK[mid]; } } }
     const reOf = (old) => new RegExp("^(\\s*(?:\\[[^\\]]+\\]\\s*)?)" + old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s*[:：])");
     const out = lines.slice(); let n = 0; const got = {};
     T.forEach(t => { const nw = nameOf(whoOf(t)); (got[nw] = got[nw] || []).push(t); if (nw !== t.who) { out[t.i] = out[t.i].replace(reOf(t.who), "$1" + nw.replace(/\$/g, "$$$$") + "$2"); n++; } });
@@ -3516,6 +3516,19 @@ function fillAgenda(r) {
 }
 
 /* ---------- 홈 ---------- */
+// 12/24: 다시 확인할 것 — 목소리 대조로 모아 둔 '헷갈리는 줄'(spkcheck/<회의 id>)을 홈에 알림
+let SPK = null, SPKload = false;
+async function loadSpk() {
+  if (SPKload || !db) return; SPKload = true;
+  try { const s = await db.collection("spkcheck").get(); SPK = {}; s.docs.forEach(d => { const n = ((d.data() || {}).items || []).length; if (n) SPK[d.id] = n; }); } catch { SPK = {}; }
+  // 드라이브 동기화가 늦게 끝날 수 있어 비어 있으면 몇 번 더 본다
+  if (!Object.keys(SPK).length && (loadSpk.n = (loadSpk.n || 0) + 1) < 4) setTimeout(() => { SPKload = false; loadSpk(); }, 8000);
+  if (S.pane === "home") renderHome();
+}
+function openSpkCheck(id) {
+  go("note", id);
+  let n = 0; const t = setInterval(() => { n++; if (M.id === id && String(M.tx || "").trim()) { clearInterval(t); speakerSheet(); } else if (n > 40) { clearInterval(t); toast("대본을 불러오지 못했습니다. 회의록에서 ‘화자 지정’을 눌러 주세요"); } }, 250);
+}
 function renderHome() {
   const today = todayStr(), mt = S.meetings.filter(isMeeting);
   const byTime = (a, b) => (a.date || "").localeCompare(b.date || "") || (a.time || "").localeCompare(b.time || "");
@@ -3533,7 +3546,11 @@ function renderHome() {
     ...pend.map(m => h("div", { class: "prow" }, h("button", { type: "button", class: "lnk", onclick: () => go("note", m.id) }, m.title || "회의"), h("span", { class: "hint" }, `${fmtDate(m.date).replace(/ \(.\)/, "")} ${m.time || ""}`))),
     (Q.halt || Q.msg) ? h("p", { class: "hint", style: Q.halt ? "color:var(--danger)" : "" }, Q.halt || Q.msg) : null) : null;
   if (pend.length) maybeAutoOrg();
-  const left = h("div", { class: "hcol" }, pendBox,
+  if (SPK === null) loadSpk();
+  const chkM = SPK ? Object.entries(SPK).map(([id, n]) => [S.meetings.find(m => m.id === id), n]).filter(([m]) => m) : [];
+  const chkBox = chkM.length ? h("div", { class: "hpanel pend" }, h("div", { class: "hp-h" }, h("b", {}, `다시 확인할 것 ${chkM.reduce((a, [, n]) => a + n, 0)}건`), h("span", { class: "hint" }, "목소리와 지정 이름이 다른 줄")),
+    ...chkM.map(([m, n]) => h("div", { class: "prow" }, h("button", { type: "button", class: "lnk", disabled: !canWrite, onclick: () => openSpkCheck(m.id) }, m.title || "회의"), h("span", { class: "hint" }, `헷갈리는 줄 ${n}개 듣기`)))) : null;
+  const left = h("div", { class: "hcol" }, chkBox, pendBox,
     sec("오늘", todayM, false, "오늘 회의가 없습니다. ‘새 회의’로 안건부터 적어 두세요."),
     up.length ? sec("다가오는 회의", up, true) : null,
     past.length ? sec("지난 회의", past, true) : null);
