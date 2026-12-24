@@ -3577,7 +3577,8 @@ function renderHome() {
   const memos = S.meetings.filter(m => !isMeeting(m)).sort((a, b) => when(b) - when(a)).slice(0, 3);
   const pick = (a, patch) => { saveAction(a, { ...patch, triaged: true, auto: false }); renderHome(); renderList(); };
   const dueChip = a => { const r = dueRank(a); return h("span", { class: "chip2", style: r === 0 ? "color:var(--danger)" : "" }, (a.due && a.due !== UNDEF ? a.due : "기한 미정") + (r === 0 ? " · 지남" : "")); };
-  const triBox = tri.length ? h("div", { class: "hpanel pend" }, h("div", { class: "hp-h" }, h("b", {}, `새로 나온 할 일 ${tri.length}개`), h("span", { class: "hint" }, "회의에서 나온 내 일·담당 미정 — 한 번만 고르면 됩니다")),
+  const triBox = tri.length ? h("div", { class: "hpanel pend" }, h("div", { class: "hp-h" }, h("b", {}, `새로 나온 할 일 ${tri.length}개`), h("button", { type: "button", class: "lnk", disabled: !canWrite, title: "지금 보이지 않는 것까지 모두 남의 일로 넘깁니다", onclick: () => { for (const a of tri.slice(6)) saveAction(a, { triaged: true, auto: false }); renderHome(); } }, tri.length > 6 ? `안 보이는 ${tri.length - 6}개는 남의 일로` : "")),
+    h("p", { class: "hint", style: "margin:2px 0 4px" }, "최근 7일 회의에서 나온 내 일·담당 미정 일 — 한 번만 고르면 ‘내 할 일’로 갑니다"),
     ...tri.slice(0, 6).map(a => h("div", { class: "trirow" },
       h("div", { class: "grow" }, h("b", {}, a.task), h("div", { class: "hint" }, [a.meetingTitle, a.owner && a.owner !== UNDEF ? "담당 " + a.owner : "담당 미정", a.due && a.due !== UNDEF ? a.due : ""].filter(Boolean).join(" · "))),
       h("div", { class: "tribtn" },
