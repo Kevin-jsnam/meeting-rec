@@ -3586,7 +3586,8 @@ function renderHome() {
         h("button", { type: "button", class: "tbtn", disabled: !canWrite, onclick: () => pick(a, isMine(a) ? { owner: UNDEF } : {}) }, "남의 일"),
         h("button", { type: "button", class: "tbtn", disabled: !canWrite, onclick: () => pick(a, { done: true, dropped: true }) }, "버리기")))),
     tri.length > 6 ? h("p", { class: "hint" }, `외 ${tri.length - 6}개 — 위에서 고르면 다음 것이 올라옵니다`) : null) : null;
-  const right = h("div", { class: "hcol" }, triBox,
+  const right = h("div", { class: "hcol" }, // 12/24 할 일 고르기는 비서앱(회의·할 일 탭)으로 옮김
+    tri.length ? h("p", { class: "hint", style: "margin:0 0 8px" }, `회의에서 새로 나온 일 ${tri.length}개는 업무 비서 앱 ‘회의·할 일’에서 고릅니다`) : null,
     h("div", { class: "hpanel" }, h("div", { class: "hp-h" }, h("b", {}, `내 할 일 ${todos.length}개`), h("button", { type: "button", class: "lnk", onclick: () => { S.af = "mine"; go("todo"); } }, "전체")),
       ...(todos.length ? todos.slice(0, 5).map(a => h("div", { class: "hrow" }, h("button", { type: "button", class: "chk", "aria-label": "완료", disabled: !canWrite, onclick: () => { saveAction(a, { done: true }); renderHome(); renderList(); } }),
         h("span", { class: "grow" }, a.task, h("span", { class: "hint" }, a.meetingTitle ? " · " + a.meetingTitle : "")), dueChip(a))) : [h("p", { class: "hint" }, "남은 내 할 일이 없습니다")])),
@@ -3647,6 +3648,9 @@ async function boot() {
     if (coll === "meetings") resolveNames();
   }, () => { clearTimeout(timer); setStatus("연결이 끊겼습니다. 새로고침해 주세요", true); });
   sub("meetings"); sub("actions"); sub("ideas");
+  // 12/24 비서앱에서 ‘회의록 열기’ → ?m=<회의 id>
+  const qm = new URLSearchParams(location.search).get("m");
+  if (qm) { let n = 0; const t = setInterval(() => { n++; if (S.meetings.some(m => m.id === qm)) { clearInterval(t); go("note", qm); } else if (n > 60) clearInterval(t); }, 250); }
 }
 renderList(); renderPane(true); boot();
 /* 새 버전이 배포되면, 녹음·정리 중이 아니고 회의를 펴 놓지 않았을 때 알아서 새로고침한다 (2026-12-06) */
