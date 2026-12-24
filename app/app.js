@@ -1881,10 +1881,22 @@ function reportTools(m) {
 /* ---------- 할 일 ---------- */
 const saveAction = (a, patch) => { Object.assign(a, patch); return db && db.doc("actions/" + a.id).update(patch).catch(() => toast("저장하지 못했습니다")); };
 let openTodo = null;
+/* 12/24: 내 할 일 — 담당이 나인 것만 기한순으로. 회의에서 새로 나온 내 일·담당 미정 일은 홈에서 '내 일/남의 일/버리기'로 한 번 고른다 */
+const ME_RE = /^(남정수|정수|나|본인)(\s*님)?$/;
+const isMine = a => ME_RE.test(String(a.owner || "").trim());
+const ownerUnclear = a => !a.owner || a.owner === UNDEF || /^(미정|담당 미정|화자\s*\d+|발화자|발언|각 팀장)$/.test(String(a.owner).trim());
+const needsTriage = a => !a.done && !a.triaged && a.auto !== false && (a.createdAt || 0) > Date.now() - 7 * 864e5 && (isMine(a) || ownerUnclear(a));
+function dueRank(a) {
+  const d = String(a.due || "").trim(), t = todayStr();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d < t ? 0 : d === t ? 1 : 2 + Math.round((new Date(d) - new Date(t)) / 864e5);
+  if (/오늘/.test(d)) return 1; if (/내일/.test(d)) return 3; if (/이번\s*주/.test(d)) return 5; if (/차주|다음\s*주/.test(d)) return 9;
+  return 40;
+}
+const myTodos = () => S.actions.filter(a => !a.done && isMine(a) && !needsTriage(a)).sort((a, b) => dueRank(a) - dueRank(b) || ({ q1: 0, q2: 1, q3: 2, q4: 3 }[a.quad] ?? 1) - ({ q1: 0, q2: 1, q3: 2, q4: 3 }[b.quad] ?? 1));
 function renderTodo() {
-  const seg = h("div", { class: "seg" }, ...[["open", "남은 일"], ["done", "완료"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(S.af === k), onclick: () => { S.af = k; renderTodo(); } }, l)));
+  const seg = h("div", { class: "seg" }, ...[["mine", "내 일"], ["open", "남은 일"], ["done", "완료"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(S.af === k), onclick: () => { S.af = k; renderTodo(); } }, l)));
   const paper = h("div", { class: "paper" });
-  const rows = S.actions.filter(a => (S.af === "done") === !!a.done);
+  const rows = S.af === "mine" ? S.actions.filter(a => !a.done && isMine(a)) : S.actions.filter(a => (S.af === "done") === !!a.done);
   if (!rows.length) paper.append(h("div", { class: "blank", style: "min-height:50vh" }, h("div", {}, h("b", {}, S.af === "done" ? "완료한 일이 없습니다" : "남은 할 일이 없습니다"), "노트를 ✦ 정리하면 할 일이 여기에 모입니다")));
   for (const k of Object.keys(QUADS)) {
     const xs = rows.filter(a => (a.quad || "q2") === k); if (!xs.length) continue;
@@ -3556,18 +3568,27 @@ function renderHome() {
     sec("오늘", todayM, false, "오늘 회의가 없습니다. ‘새 회의’로 안건부터 적어 두세요."),
     up.length ? sec("다가오는 회의", up, true) : null,
     past.length ? sec("지난 회의", past, true) : null);
-  const ord = { q1: 0, q2: 1, q3: 2, q4: 3 };
-  const todos = S.actions.filter(a => !a.done).sort((a, b) => (ord[a.quad] ?? 1) - (ord[b.quad] ?? 1)).slice(0, 5);
+  const todos = myTodos(), tri = S.actions.filter(needsTriage).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const decs = S.meetings.filter(m => m.report && m.report.decisions.length).sort((a, b) => (b.reportAt || 0) - (a.reportAt || 0)).flatMap(m => m.report.decisions.map(d => [strip(d.what), m])).slice(0, 4);
   const pl = S.ideas.filter(i => i.x != null && i.y != null && i.kind !== "group");
   let mini = null;
   if (pl.length) { const x0 = Math.min(...pl.map(i => i.x)), y0 = Math.min(...pl.map(i => i.y)), x1 = Math.max(...pl.map(i => i.x + 180)), y1 = Math.max(...pl.map(i => i.y + 120)), W = x1 - x0 || 1, H = y1 - y0 || 1;
     mini = h("div", { class: "minib" }, ...pl.slice(0, 24).map(i => h("span", { style: `left:${(i.x - x0) / W * 82}%;top:${(i.y - y0) / H * 70}%;background:var(--n${i.c || 1})` }, i.title))); }
   const memos = S.meetings.filter(m => !isMeeting(m)).sort((a, b) => when(b) - when(a)).slice(0, 3);
-  const right = h("div", { class: "hcol" },
-    h("div", { class: "hpanel" }, h("div", { class: "hp-h" }, h("b", {}, "지금 할 일"), h("button", { type: "button", class: "lnk", onclick: () => go("todo") }, "전체")),
-      ...(todos.length ? todos.map(a => h("div", { class: "hrow" }, h("button", { type: "button", class: "chk", "aria-label": "완료", disabled: !canWrite, onclick: () => { saveAction(a, { done: true }); renderHome(); renderList(); } }),
-        h("span", { class: "grow" }, a.task), h("span", { class: "chip2" }, a.due && a.due !== UNDEF ? a.due : "미정"))) : [h("p", { class: "hint" }, "남은 할 일이 없습니다")])),
+  const pick = (a, patch) => { saveAction(a, { ...patch, triaged: true, auto: false }); renderHome(); renderList(); };
+  const dueChip = a => { const r = dueRank(a); return h("span", { class: "chip2", style: r === 0 ? "color:var(--danger)" : "" }, (a.due && a.due !== UNDEF ? a.due : "기한 미정") + (r === 0 ? " · 지남" : "")); };
+  const triBox = tri.length ? h("div", { class: "hpanel pend" }, h("div", { class: "hp-h" }, h("b", {}, `새로 나온 할 일 ${tri.length}개`), h("span", { class: "hint" }, "회의에서 나온 내 일·담당 미정 — 한 번만 고르면 됩니다")),
+    ...tri.slice(0, 6).map(a => h("div", { class: "trirow" },
+      h("div", { class: "grow" }, h("b", {}, a.task), h("div", { class: "hint" }, [a.meetingTitle, a.owner && a.owner !== UNDEF ? "담당 " + a.owner : "담당 미정", a.due && a.due !== UNDEF ? a.due : ""].filter(Boolean).join(" · "))),
+      h("div", { class: "tribtn" },
+        h("button", { type: "button", class: "tbtn", disabled: !canWrite, onclick: () => pick(a, { owner: "남정수" }) }, "내 일"),
+        h("button", { type: "button", class: "tbtn", disabled: !canWrite, onclick: () => pick(a, isMine(a) ? { owner: UNDEF } : {}) }, "남의 일"),
+        h("button", { type: "button", class: "tbtn", disabled: !canWrite, onclick: () => pick(a, { done: true, dropped: true }) }, "버리기")))),
+    tri.length > 6 ? h("p", { class: "hint" }, `외 ${tri.length - 6}개 — 위에서 고르면 다음 것이 올라옵니다`) : null) : null;
+  const right = h("div", { class: "hcol" }, triBox,
+    h("div", { class: "hpanel" }, h("div", { class: "hp-h" }, h("b", {}, `내 할 일 ${todos.length}개`), h("button", { type: "button", class: "lnk", onclick: () => { S.af = "mine"; go("todo"); } }, "전체")),
+      ...(todos.length ? todos.slice(0, 5).map(a => h("div", { class: "hrow" }, h("button", { type: "button", class: "chk", "aria-label": "완료", disabled: !canWrite, onclick: () => { saveAction(a, { done: true }); renderHome(); renderList(); } }),
+        h("span", { class: "grow" }, a.task, h("span", { class: "hint" }, a.meetingTitle ? " · " + a.meetingTitle : "")), dueChip(a))) : [h("p", { class: "hint" }, "남은 내 할 일이 없습니다")])),
     decs.length ? h("div", { class: "hpanel" }, h("div", { class: "hp-h" }, h("b", {}, "최근 결정")), ...decs.map(([t, m]) => h("button", { type: "button", class: "hdec", onclick: () => go("note", m.id) }, t, h("span", { class: "hint" }, " · " + (m.title || "회의"))))) : null,
     h("button", { type: "button", class: "hpanel hboard", onclick: () => go("board") }, h("div", { class: "hp-h" }, h("b", {}, "아이디어 판"), h("span", { class: "hint" }, pl.length ? `${pl.length}개` : "")), mini || h("p", { class: "hint" }, S.ideas.some(i => i.x == null && i.kind !== "group") ? `새 아이디어 ${S.ideas.filter(i => i.x == null && i.kind !== "group").length}개가 판에 올라가길 기다립니다` : "회의를 정리하면 아이디어가 모입니다")),
     memos.length ? h("div", { class: "hpanel" }, h("div", { class: "hp-h" }, h("b", {}, "최근 메모"), h("button", { type: "button", class: "lnk", onclick: () => newNote() }, "+ 메모")), ...memos.map(m => h("button", { type: "button", class: "hdec", onclick: () => go("note", m.id) }, m.title || "새 노트", h("span", { class: "hint" }, " · " + rowTime(when(m)))))) : null);

@@ -960,6 +960,10 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
 .sp-box .sp-play { flex: 0 0 28px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; }
 .sp-row { min-width: 0; }
 .sp-row > span:last-child { min-width: 0; flex: 1 1 auto; }
+/* 12/24 새로 나온 할 일 고르기 */
+.trirow{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line,#e5e5e5)}
+.trirow .grow{min-width:0}.trirow b{font-weight:500;display:block}
+.tribtn{display:flex;gap:4px;flex-shrink:0}.tribtn .tbtn{padding:4px 8px;font-size:12px}
 </style>
 </head>
 <body>
@@ -1004,7 +1008,7 @@ body { font-size: 17px; line-height: 1.47; word-break: keep-all; overflow-wrap: 
   <main class="col-pane" id="pane"></main>
 </div>
 
-<script src="shim.js?v=202612241600"></script>
-<script src="app.js?v=202612241600"></script>
+<script src="shim.js?v=202612241900"></script>
+<script src="app.js?v=202612241900"></script>
 </body>
 </html>
